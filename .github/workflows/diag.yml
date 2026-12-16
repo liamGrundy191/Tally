@@ -1,0 +1,31 @@
+name: Diagnose Docker Hub
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Docker config (key names only, no values)
+        run: |
+          for f in ~/.docker/config.json /root/.docker/config.json /etc/docker/daemon.json; do
+            echo "== $f"; sudo test -f "$f" && sudo jq 'walk(if type == "object" then with_entries(if (.key|test("auth|token|password|secret";"i")) then .value="<hidden>" else . end) else . end)' "$f" || echo missing
+          done
+          docker info 2>/dev/null | grep -iE "registry|mirror|proxy|username" || true
+          env | grep -iE "^(https?|no)_proxy|DOCKER" | sed 's/=.*/=<set>/' || true
+      - name: Proxy listeners
+        run: sudo ss -ltnp | grep -iE "proxy|:443|:80 " || true
+      - name: Anonymous token from Docker Hub (status only)
+        run: curl -s -o /dev/null -w "%{http_code}\n" "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/postgres:pull"
+      - name: Pull from Docker Hub
+        continue-on-error: true
+        run: docker pull postgres:16.16-alpine
+      - name: Pull from Docker Hub with no saved login
+        continue-on-error: true
+        run: DOCKER_CONFIG=$(mktemp -d) docker pull postgres:16.16-alpine
+      - name: Pull from Google's Docker Hub mirror
+        continue-on-error: true
+        run: docker pull mirror.gcr.io/library/postgres:16.16-alpine
+      - name: Pull from AWS public gallery
+        continue-on-error: true
+        run: docker pull public.ecr.aws/docker/library/postgres:16.16-alpine
