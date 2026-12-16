@@ -51,7 +51,9 @@ jobs:
           printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
       - name: Build the images
+        # docker logout: the runner's saved Docker Hub login is rejected (runner-images #15549).
         run: |
+          docker logout
           docker build -f docker/app.Dockerfile -t "tally-app:$TAG" .
           docker build -f docker/web.Dockerfile -t "tally-web:$TAG" .
           sh docker/scan-image.sh "tally-app:$TAG" /app
