@@ -372,7 +372,7 @@ Until now, results were judged by eye on four tickets. Liam was wary of this ste
 - **Change the checks, not what the AI sees.** The list sent to the reading model stayed exactly the same, so its instructions, its cost and its saved readings were untouched.
 - **Merged on local tests when CI was down.** Docker Hub refused GitHub's downloads for hours, so the owner chose to merge on the full local test suite, after bringing in a parallel session's work and testing the two together.
 
-### 43. The first client session changes the main page
+### 44. The first client session changes the main page
 
 - **Watching a real session found what no test would.** Choosing files sent them at once, while the owner and the client were still choosing the reading speed. Now files are only listed when chosen, and one button sends them and names the speed.
 - **The order of the work decides the layout.** Uploading is done most and comes first, so it became the main page; the months got a page of their own, and the main page says what is waiting.
