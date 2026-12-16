@@ -62,7 +62,7 @@ export function sameReading(field: FieldKey, a: string, b: string): boolean {
 export interface ReconcileOptions {
   /** The agency's list of workplaces, when the passes were given it. */
   knownWorkplaces?: readonly string[];
-  /** The place each workplace spelling belongs to, so two spellings of one place never compete (D72). */
+  /** The place each workplace spelling belongs to, so two spellings of one place never compete (D73). */
   placeOf?: ReadonlyMap<string, string>;
   /** The known first names, when the passes were given them (D28). */
   knownNames?: readonly string[];

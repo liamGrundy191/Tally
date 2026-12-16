@@ -6,6 +6,7 @@
 import { AGENCY_TIME_ZONE, todayIn, type UploadResult } from '@tally/shared';
 import { FakeExtractor, type TicketExtractor } from '@tally/shared/extraction';
 import { expect, it } from 'vitest';
+import { SLOTS_PER_PAGE } from '../src/uploads/splitter.ts';
 import { createPrisma } from '../src/db.ts';
 import { ReadingConfig } from '../src/reading/config.ts';
 import { createAdmin } from '../src/users/create-admin.ts';
@@ -59,7 +60,11 @@ it.runIf(process.env.E2E_SEED === '1')(
     const extractor: TicketExtractor = {
       async extract(input, template, pass) {
         const { pageIndex } = await prisma.ticket.findUniqueOrThrow({ where: { id: input.id } });
-        const answer = await fixtures.extract({ ...input, id: PAGES[pageIndex]! }, template, pass);
+        const answer = await fixtures.extract(
+          { ...input, id: PAGES[Math.floor(pageIndex / SLOTS_PER_PAGE)]! },
+          template,
+          pass,
+        );
         const field = answer.result.fields.date;
         if (field.value !== null) field.value = date;
         return answer;

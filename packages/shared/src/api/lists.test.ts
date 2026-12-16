@@ -33,7 +33,7 @@ describe('parseList', () => {
     ]);
   });
 
-  it('keeps any number of spellings, even unlike ones, as one place named by the first Hebrew (D72)', () => {
+  it('keeps any number of spellings, even unlike ones, as one place named by the first Hebrew (D73)', () => {
     expect(entries('workplace', 'Golan Farm = משק ברזלי = חוות גולן = Hadar Packing')).toEqual([
       { name: 'משק ברזלי', spellings: ['Golan Farm', 'חוות גולן', 'Hadar Packing'] },
     ]);

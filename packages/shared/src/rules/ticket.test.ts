@@ -619,7 +619,7 @@ describe('workplace list (D25)', () => {
     expect(r.workplaceFromList).toBe(false);
   });
 
-  // One place may have several spellings on its list line, even unlike ones (D72).
+  // One place may have several spellings on its list line, even unlike ones (D73).
   const onePlace = {
     knownWorkplaces: ['בית שלו', 'בית שלב', 'Golan Farm'],
     placeOf: new Map([
@@ -629,7 +629,7 @@ describe('workplace list (D25)', () => {
     ]),
   };
 
-  it('does not ask when the look-alike is another spelling of the same place (D72)', () => {
+  it('does not ask when the look-alike is another spelling of the same place (D73)', () => {
     const r = checkExtraction(
       pass({ workplace: 'בית שלו' }, { workplaceMatch: 'בית שלו' }),
       pass({ workplace: 'בית שלו' }, { workplaceMatch: 'בית שלו' }),
@@ -640,7 +640,7 @@ describe('workplace list (D25)', () => {
     expect(r.workplaceFromList).toBe(true);
   });
 
-  it('settles the place when the two readings chose two of its spellings (D72)', () => {
+  it('settles the place when the two readings chose two of its spellings (D73)', () => {
     const r = checkExtraction(
       pass({ workplace: 'בית שלו' }, { workplaceMatch: 'בית שלו' }),
       pass({ workplace: 'בית שלב' }, { workplaceMatch: 'בית שלב' }),
@@ -651,7 +651,7 @@ describe('workplace list (D25)', () => {
     expect(r.workplaceFromList).toBe(true);
   });
 
-  it('still asks when the look-alike belongs to a different place (D72)', () => {
+  it('still asks when the look-alike belongs to a different place (D73)', () => {
     const r = checkExtraction(
       pass({ workplace: 'בית שלו' }, { workplaceMatch: 'בית שלו' }),
       pass({ workplace: 'בית שלו' }, { workplaceMatch: 'בית שלו' }),

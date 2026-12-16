@@ -37,7 +37,7 @@ export interface BatchOptions {
   template: TicketTemplate;
   settings: RuleSettings;
   knownWorkplaces?: readonly string[];
-  /** The place each workplace spelling belongs to (D72); only for checking, never sent to the model. */
+  /** The place each workplace spelling belongs to (D73); only for checking, never sent to the model. */
   placeOf?: ReadonlyMap<string, string>;
   knownNames?: readonly string[];
   /** Tickets read at the same time (plan: worker concurrency 4; batch mode: all of them). */
