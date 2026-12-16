@@ -12,6 +12,13 @@ import { testApp } from './helpers/test-app.ts';
 import { databaseUrl, testDatabase } from './helpers/test-db.ts';
 import { storageConfigured, testStorage } from './helpers/test-storage.ts';
 
+/** Two days ahead as DD/MM/YY: in the future whenever the test runs, in any time zone. */
+const inTwoDays = () => {
+  const d = new Date(Date.now() + 2 * 86_400_000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getUTCDate())}/${two(d.getUTCMonth() + 1)}/${two(d.getUTCFullYear() % 100)}`;
+};
+
 const OWNER = { email: 'owner@example.com', password: 'owner password 1' };
 
 describe.skipIf(!databaseUrl || !storageConfigured)('the 57 rate and morning hours (D66)', () => {
@@ -278,14 +285,14 @@ describe.skipIf(!databaseUrl || !storageConfigured)('the 57 rate and morning hou
     expect(refused.status).toBe(409);
     expect(refused.body.message).toContain('after your last download');
     // Morning hours are in the Excel only: a new Excel would be enough. But a ticket that left
-    // the month for December is still in the PDFs too: they must be made again as well.
+    // the month for a later one is still in the PDFs too: they must be made again as well.
     const leaving = await prisma.ticket.findFirstOrThrow({ where: { workerName: 'Dana' } });
     const moved = await owner.send('PUT', `/api/tickets/${leaving.id}`, {
       version: leaving.version,
       values: {
         firstName: 'דנה',
         workplace: 'חוות גולן',
-        date: '02/12/26',
+        date: inTwoDays(),
         startTime: null,
         endTime: null,
         totalWorked: '08:00',
@@ -294,7 +301,7 @@ describe.skipIf(!databaseUrl || !storageConfigured)('the 57 rate and morning hou
       rate57: false,
     });
     expect(moved.status).toBe(200);
-    // Its December date is in the future here, so it waits with a date in doubt, which alone
+    // Its date (two days ahead, so always after November 2026) is in the future, so it waits with a date in doubt, which alone
     // blocks closing (D69); removed here, so only the files are in question below.
     const doubt = await owner.send('POST', `/api/months/${monthId}/close`, {
       name: 'November 2026',

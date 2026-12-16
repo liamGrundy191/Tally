@@ -23,7 +23,7 @@ import {
   shiftHours,
   TEMPLATE_V1,
 } from '@tally/shared';
-import { prepareTicket } from '@tally/shared/imaging';
+import { CHECK_SUFFIX, prepareTicket } from '@tally/shared/imaging';
 import { fromPrisma, PgBoss } from 'pg-boss';
 import type { z } from 'zod';
 import { audit } from '../audit.ts';
@@ -197,7 +197,10 @@ export class TicketsService {
     const page = await this.storage.get(t.s3KeyPage);
     if (!page) throw new NotFoundException('The scan of this ticket is missing.');
     const image = Buffer.concat(await page.body.toArray());
-    const prepared = await prepareTicket(image, TEMPLATE_V1, { crops: false });
+    const prepared = await prepareTicket(image, TEMPLATE_V1, {
+      crops: false,
+      markers: !t.s3KeyPage.endsWith(CHECK_SUFFIX),
+    });
     if (!prepared.markersFound)
       throw new NotFoundException('The corner markers were not found on this scan.');
     return prepared.ticket.data;

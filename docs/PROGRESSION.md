@@ -357,3 +357,10 @@ Until now, results were judged by eye on four tickets. Liam was wary of this ste
 - **Reuse the ticket, not a new kind of record.** Each shift on such a ticket becomes an ordinary ticket sharing the scan, so months, duplicates, the special-rate box, the Excel and the PDFs all work unchanged.
 - **Refuse what would have to be guessed.** Hours like "7.30" are ambiguous (seven and a half, or seven hours eighteen minutes?), so only quarter hours or a clock time are taken.
 - **A critic before the code found twelve traps**, among them a removed line silently undoing a "replace" answer on a duplicate, two people editing the same ticket at once, and closing a month while untyped tickets might hold its shifts. Each became a rule and a test.
+
+### 41. Three tickets on one scanned page
+
+- **A real trial found what tests could not.** The employee scans three slips to a page to save time; Tally assumed one, and would have silently lost two of every three. It was caught before any real month was uploaded.
+- **Fix it in the world first, then in the code.** Scanner and phone-app options were weighed with the owner; the code change won because it keeps the employee's habit and the rest of the system untouched: each slip is cut out at upload and everything after still sees one slip per image.
+- **"Nothing lost" over "nothing extra".** Slips missing a corner marker are still cut out and flagged; ink left anywhere else on the page goes to a person. A critic before the code found a re-run bug that would have skipped pages and deleted the original, which became a test.
+- **Tuned on the real scan without sending it anywhere.** The cut-outs were checked locally on the trial page images (free, no AI reading), and the thresholds come from those measurements.

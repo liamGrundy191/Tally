@@ -58,7 +58,7 @@ sh docker/check-local.sh                          # check the rehearsal through 
 home\Install Tally.bat                           # home laptop (D62): Install once, then Open Tally / Update Tally (home/README.md)
 git tag v1.2.3 && git push origin v1.2.3          # deploy a release (deploy.yml); roll back: Actions > Deploy > Run workflow from an earlier tag
 pnpm ticket:pdf                                   # printable ticket
-pnpm crops <scan>                                 # straighten a scan and save field crops (free)
+pnpm crops <scan> [out]                           # cut a scan into slips, straighten, save field crops (free)
 pnpm extract <scan>                               # read a scan's tickets with the real model (costs cents)
 pnpm poc --input <folder> --template             # Phase 0: empty truth.csv for a folder of scans
 pnpm poc --input <folder> [--truth <csv>] [--yes] [--batch] # Phase 0 runner: grade against truth (--yes spends money; --batch half price, slower)

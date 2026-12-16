@@ -19,7 +19,7 @@ import {
   readBatch,
   withRetries,
 } from '@tally/shared/extraction';
-import { prepareTicket } from '@tally/shared/imaging';
+import { CHECK_SUFFIX, prepareTicket } from '@tally/shared/imaging';
 import { createHash } from 'node:crypto';
 import { Prisma, PrismaClient } from '../generated/prisma/client.ts';
 import { monthOf } from '../months/months.service.ts';
@@ -93,7 +93,9 @@ export class Reader {
       const page = await this.storage.get(t.s3KeyPage);
       if (!page) throw new Error(`The page image of ticket ${t.id} is missing from storage.`);
       // Step 3: find the corner markers, straighten, measure sharpness and brightness.
-      const prepared = await prepareTicket(Buffer.concat(await page.body.toArray()), TEMPLATE_V1);
+      const prepared = await prepareTicket(Buffer.concat(await page.body.toArray()), TEMPLATE_V1, {
+        markers: !t.s3KeyPage.endsWith(CHECK_SUFFIX),
+      });
       items.push({
         input: { id: t.id, image: prepared.ticket, crops: prepared.crops },
         imageFlags: prepared.flags,

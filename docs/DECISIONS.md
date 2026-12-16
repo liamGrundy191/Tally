@@ -726,3 +726,26 @@ Four read-only reviewers (money path, code, plan and screens, the home install) 
 - **Morning hours** take whole hours (37, 37.0, 37.00), .5, .25, .50, .75 or 37:30, like other tickets' hours (D68); any other decimal is refused ("7.30" may mean 7:30).
 - **Update Tally** saves a copy of the database before it changes it, and deletes the copy once the update has worked; a failed update leaves it in `home\` for Liam. Kept no longer, so nothing of a closed month outlives it (6.4).
 - Smaller: removing morning hours asks first; after uploading other tickets, "Type them in now"; an empty month queue says to download the files next; shared helpers instead of copies (the month lock wait, list locks, a worker's row key, dates in the web app).
+
+## D71 · Several slips on one scanned page (Liam)
+
+The agency scans the cut slips up to three to a page on a flatbed, to save time; Tally read one slip per page and silently dropped the others. Now the upload step finds every slip on a page by its corner markers and stores each as its own image and ticket, so reading, checking, the Excel and the PDFs still see one slip per image. Automatic for one slip or several, no setting.
+
+- **Each slip is cut out alone,** everything outside its outline whited out, so a neighbouring or overlapping slip is never read with it. Straightening stays in the reading step, as before.
+- **Stacked slips cannot be mixed up.** On a page, a slip's frame must have the printed proportions within 7% (one slip alone keeps the old 25%, which allows for a phone's perspective), so the markers of two neighbouring slips cannot pass for one slip. Each cut-out also whites out the other slips' marker squares, so an overlapping neighbour's marker is never taken for its own. A page whose only slip is known from three markers is kept whole, as before. (A rule refusing a frame with another marker inside it was tried and dropped: a scribbled-out box made it refuse real slips.)
+- **A slip that lost one corner marker** (hand-cut, covered) is still found from its other three and cut out; it is flagged `MARKERS_NOT_FOUND` and read whole, as Liam chose: a weaker reading that a person checks, rather than asking for a new scan that a cut-off marker would never fix.
+- **Nothing is dropped:** a page with no slip found is kept whole, as before; ink left outside the slips found (a slip with no markers left, another kind of ticket on the same page) becomes one more image, with the slips found whited out so none is read twice. A page that leaves such ink is not trusted: slips stacked deep over each other (about 9 mm or more) can hide markers so that frames are found wrongly, and half-covered markers in what is left can still look like a frame. So every image of that page is stored marked for a person (`-check.jpg`), read without straightening, and flagged `MARKERS_NOT_FOUND`. A stray marker square alone does not count.
+- **Ticket numbers:** pageIndex = page × 10 + slip; it only orders tickets and groups the shifts of one scan. A page's tickets are made together, so a restarted split never doubles or skips a slip; which pages are done is read from the stored image names, and a split begun before this version numbers its new slips after its old tickets, so an update in the middle of a split also carries on correctly.
+- **A page kept whole is checked too.** A page of slips photographed at an angle is too far off to be cut up, but reading would find one slip in it with its wider limits and miss the rest; if ink is left outside that one slip, the page is marked for a person as above. A single slip photographed at an angle reads as before.
+- **What software cannot see:** a slip lying almost exactly under another (showing 5 mm or less) leaves nothing to find. The scanning guidance is to lay slips apart, not overlapping.
+- Tested on synthetic pages and on Liam's first real three-to-a-page scan (24 slips, no real image stored): every slip found, none doubled; 8 with a cut-off corner flagged.
+
+## D72 · Reading stays with Claude (Liam)
+
+Liam weighed cheaper ways to read the tickets, as about 1,000 tickets a month cost about $100–150. All three were set aside:
+
+- **OpenAI**, on the agency's ChatGPT Business credits ($20 a seat a month, $80 for its four seats). A second reader to build and maintain, prompts tuned on Claude, accuracy on Hebrew handwriting unknown, and OpenAI says the credits may change or end. To be looked at again only if Claude's prices rise.
+- **HandwritingOCR** (a handwriting-to-text service, about $59 for 1,000 pages). Hebrew not confirmed, and it only turns handwriting into text: fields, checks and two agreeing readings would have to be rebuilt around it, and each field crop counts as a page.
+- **A model run on the laptop.** Too weak on Hebrew handwriting and too slow without a strong graphics card; the reviewer's time would cost more than it saves.
+
+The cheaper Claude model was already tried and made too many mistakes. The cost lever that stays open is the third reading (D27), decided after the December trial from its own figures.
