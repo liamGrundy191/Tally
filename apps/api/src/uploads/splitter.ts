@@ -4,7 +4,7 @@
 // to be read.
 import { Injectable, Logger } from '@nestjs/common';
 import { MAX_UPLOAD_BYTES } from '@tally/shared';
-import { imageToJpeg, pdfPageToJpeg, splitSlips } from '@tally/shared/imaging';
+import { CHECK_SUFFIX, imageToJpeg, pdfPageToJpeg, splitSlips } from '@tally/shared/imaging';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -53,7 +53,7 @@ export class Splitter {
     // A page's tickets are made together, so a page with any ticket is done. Its number is read
     // from the image's name, which also fits pages split before D71 (`<page>.jpg`).
     const done = new Set(
-      upload.tickets.map((t) => Number(/\/(\d+)(?:-\d+)?\.jpg$/.exec(t.s3KeyPage)?.[1])),
+      upload.tickets.map((t) => Number(/\/(\d+)(?:-\d+)?(?:-check)?\.jpg$/.exec(t.s3KeyPage)?.[1])),
     );
     // A split begun before D71 numbered its tickets by page alone; the slips of the pages left
     // are numbered after them, so no two tickets of the upload share a number.
@@ -88,10 +88,12 @@ export class Splitter {
                 ? await pdfPageToJpeg(path, page)
                 : await imageToJpeg(await readFile(path));
             // Another kind of ticket (D68) is never cut up: a person types it in from the scan.
-            const slips = upload.freeForm ? [image] : await splitSlips(image);
+            const { images, check } = upload.freeForm
+              ? { images: [image], check: false }
+              : await splitSlips(image);
             const tickets = [];
-            for (const [slip, slipImage] of slips.entries()) {
-              const s3KeyPage = `pages/${uploadId}/${page}-${slip}.jpg`;
+            for (const [slip, slipImage] of images.entries()) {
+              const s3KeyPage = `pages/${uploadId}/${page}-${slip}${check ? CHECK_SUFFIX : '.jpg'}`;
               await this.storage.put(s3KeyPage, slipImage, 'image/jpeg');
               tickets.push({
                 uploadId,

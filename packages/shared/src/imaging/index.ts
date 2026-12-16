@@ -8,5 +8,7 @@ export {
   SLIP_PX_PER_MM,
   normaliseImage,
   prepareTicket,
+  CHECK_SUFFIX,
+  type SplitPage,
   splitSlips,
 } from './prepare.ts';

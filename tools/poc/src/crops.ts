@@ -16,10 +16,12 @@ if (!path) {
 const outRoot = process.argv[3] ?? join('scan-output', basename(path, extname(path)));
 const pages = await scanPages(path);
 for (const [i, page] of pages.entries()) {
-  const slips = await splitSlips(page);
-  console.log(`Page ${i + 1}: ${slips.length} image(s)`);
-  for (const [s, slip] of slips.entries()) {
-    const prepared = await prepareTicket(slip, TEMPLATE_V1);
+  const { images, check } = await splitSlips(page);
+  console.log(
+    `Page ${i + 1}: ${images.length} image(s)${check ? ', all for a person to check' : ''}`,
+  );
+  for (const [s, slip] of images.entries()) {
+    const prepared = await prepareTicket(slip, TEMPLATE_V1, { markers: !check });
     const dir = join(outRoot, `page-${i + 1}`, `slip-${s + 1}`);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'stored.jpg'), slip);

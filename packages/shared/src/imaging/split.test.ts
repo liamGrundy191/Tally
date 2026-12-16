@@ -5,7 +5,7 @@ import sharp, { type OverlayOptions } from 'sharp';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { renderTicketPdf } from '../templates/pdf.ts';
 import { MARKER_CENTRES_MM, MARKER_MM, SLIP_MM, TEMPLATE_V1 } from '../templates/v1.ts';
-import { pdfToImages, prepareTicket, splitSlips } from './index.ts';
+import { type SplitPage, pdfToImages, prepareTicket, splitSlips } from './index.ts';
 
 const DPI = 200;
 const px = (mm: number) => Math.round((mm / 25.4) * DPI);
@@ -13,10 +13,13 @@ const A4 = { width: px(210), height: px(297) };
 let printed: Buffer; // a printed sheet: four slips, as it comes from the printer
 let slip: Buffer; // one blank slip, cut out exactly
 
-const flagsOf = async (images: Buffer[]) =>
+/** The flags each image of a split page gets when it is read, as the reader reads it. */
+const flagsOf = async ({ images, check }: SplitPage) =>
   Promise.all(
     images.map(async (i) =>
-      (await prepareTicket(i, TEMPLATE_V1, { crops: false })).flags.map((f) => f.code),
+      (await prepareTicket(i, TEMPLATE_V1, { crops: false, markers: !check })).flags.map(
+        (f) => f.code,
+      ),
     ),
   );
 
@@ -73,13 +76,13 @@ beforeAll(async () => {
 
 describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
   it('cuts a printed sheet into its four slips, each one readable', async () => {
-    const images = await splitSlips(printed);
-    expect(await flagsOf(images)).toEqual([[], [], [], []]);
+    const split = await splitSlips(printed);
+    expect(await flagsOf(split)).toEqual([[], [], [], []]);
   });
 
   it('keeps a page with one slip as one slip', async () => {
-    const images = await splitSlips(await page([await written(slip)]));
-    expect(await flagsOf(images)).toEqual([[]]);
+    const split = await splitSlips(await page([await written(slip)]));
+    expect(await flagsOf(split)).toEqual([[]]);
   });
 
   it('cuts out a slip that lost a corner marker, in its place top to bottom, and flags it', async () => {
@@ -87,21 +90,21 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     const scan = await page([await written(slip), await written(torn), await written(slip)], {
       rotate: 2,
     });
-    const images = await splitSlips(scan);
-    expect(await flagsOf(images)).toEqual([[], ['MARKERS_NOT_FOUND'], []]);
+    const split = await splitSlips(scan);
+    expect(await flagsOf(split)).toEqual([[], ['MARKERS_NOT_FOUND'], []]);
   });
 
   it('finds slips that touch or overlap a little', async () => {
     const slips = [await written(slip), await written(slip), await written(slip)];
     for (const gapMm of [0, -3]) {
-      const images = await splitSlips(await page(slips, { gapMm }));
-      expect(await flagsOf(images), `gap ${gapMm} mm`).toEqual([[], [], []]);
+      const split = await splitSlips(await page(slips, { gapMm }));
+      expect(await flagsOf(split), `gap ${gapMm} mm`).toEqual([[], [], []]);
     }
   });
 
   it('cuts each slip out alone: nothing of a neighbour comes with it', async () => {
-    const images = await splitSlips(await page([slip, slip, slip], { gapMm: 0 }));
-    for (const image of images) {
+    const split = await splitSlips(await page([slip, slip, slip], { gapMm: 0 }));
+    for (const image of split.images) {
       const { width, height } = await sharp(image).metadata();
       // The slip and its 2 mm margin, never a strip of the next slip.
       expect(width! / px(SLIP_MM.width + 4)).toBeCloseTo(1, 1);
@@ -109,15 +112,33 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     }
   });
 
-  it('never drops a slip without markers: what is left is sent on, with the slips found whited out', async () => {
+  it('never drops a slip without markers: what is left is sent on, and the whole page is checked', async () => {
     const bare = await written(
       await withoutMarkers(['topLeft', 'topRight', 'bottomLeft', 'bottomRight']),
     );
-    const images = await splitSlips(await page([await written(slip), bare, await written(slip)]));
-    expect(images).toHaveLength(3);
-    // The two slips found, then the rest of the page; the slips found are gone from it, so no
-    // marker frame is left there and it cannot be read as one of them a second time.
-    expect(await flagsOf(images)).toEqual([[], [], ['MARKERS_NOT_FOUND']]);
+    const split = await splitSlips(await page([await written(slip), bare, await written(slip)]));
+    // The two slips found, then the rest of the page with the slips found whited out; a person
+    // checks every image of the page.
+    expect(split.images).toHaveLength(3);
+    expect(split.check).toBe(true);
+    expect(await flagsOf(split)).toEqual([
+      ['MARKERS_NOT_FOUND'],
+      ['MARKERS_NOT_FOUND'],
+      ['MARKERS_NOT_FOUND'],
+    ]);
+  });
+
+  it('sends every image of a page with slips stacked deep over each other to a person', async () => {
+    // A slip covering 9–20 mm of the next can hide markers so that frames are found wrongly.
+    const slips = [await written(slip), await written(slip), await written(slip)];
+    for (const gapMm of [-10, -14, -18, -20]) {
+      const split = await splitSlips(await page(slips, { gapMm }));
+      const flags = await flagsOf(split);
+      expect(
+        flags.every((f) => f.length > 0),
+        `gap ${gapMm} mm: ${JSON.stringify(flags)}`,
+      ).toBe(true);
+    }
   });
 
   it('makes nothing more of a stray corner square left on a badly cut slip', async () => {
@@ -133,8 +154,8 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
       left: px(185),
       top: px(150),
     };
-    const images = await splitSlips(await page([slip, slip], { extra: [square] }));
-    expect(images).toHaveLength(2);
+    const split = await splitSlips(await page([slip, slip], { extra: [square] }));
+    expect(split.images).toHaveLength(2);
   });
 
   it('never takes the markers of two neighbouring slips for one slip', async () => {
@@ -142,13 +163,13 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     // nearly the right shape, which would cut half of each and read it unflagged.
     const torn = await written(await withoutMarkers(['bottomRight']));
     for (const gapMm of [0, -3]) {
-      const images = await splitSlips(await page([torn, torn, torn], { gapMm }));
-      expect(await flagsOf(images), `gap ${gapMm} mm`).toEqual([
+      const split = await splitSlips(await page([torn, torn, torn], { gapMm }));
+      expect(await flagsOf(split), `gap ${gapMm} mm`).toEqual([
         ['MARKERS_NOT_FOUND'],
         ['MARKERS_NOT_FOUND'],
         ['MARKERS_NOT_FOUND'],
       ]);
-      for (const image of images) {
+      for (const image of split.images) {
         const { height } = await sharp(image).metadata();
         expect(height! / px(SLIP_MM.height + 4), `gap ${gapMm} mm`).toBeCloseTo(1, 1);
       }
@@ -167,15 +188,15 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
       .composite([patch])
       .png()
       .toBuffer();
-    const images = await splitSlips(await page([scribbled, await written(slip), scribbled]));
-    expect(await flagsOf(images)).toEqual([[], [], []]);
+    const split = await splitSlips(await page([scribbled, await written(slip), scribbled]));
+    expect(await flagsOf(split)).toEqual([[], [], []]);
   });
 
-  it('never sends what is left of a page as a clean slip: its leftover markers are whited out', async () => {
+  it('never sends what is left of a page as a clean slip', async () => {
     // A slip with two markers left cannot be found; the rest of the page holds it.
     const half = await written(await withoutMarkers(['topRight', 'bottomRight']));
-    const images = await splitSlips(await page([await written(slip), half]));
-    expect(await flagsOf(images)).toEqual([[], ['MARKERS_NOT_FOUND']]);
+    const split = await splitSlips(await page([await written(slip), half]));
+    expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND'], ['MARKERS_NOT_FOUND']]);
   });
 
   it('sends on a slip without markers written in light pen', async () => {
@@ -192,14 +213,14 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     const bare = await light(
       await withoutMarkers(['topLeft', 'topRight', 'bottomLeft', 'bottomRight']),
     );
-    const images = await splitSlips(await page([slip, bare]));
-    expect(await flagsOf(images)).toEqual([[], ['MARKERS_NOT_FOUND']]);
+    const split = await splitSlips(await page([slip, bare]));
+    expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND'], ['MARKERS_NOT_FOUND']]);
   });
 
   it('keeps a page with no slip on it exactly as scanned', async () => {
     const blank = await sharp({ create: { ...A4, channels: 3, background: '#ffffff' } })
       .jpeg()
       .toBuffer();
-    expect(await splitSlips(blank)).toEqual([blank]);
+    expect(await splitSlips(blank)).toEqual({ images: [blank], check: false });
   });
 });

@@ -330,11 +330,12 @@ function sharpness(g: Grey): number {
 export async function prepareTicket(
   image: Buffer,
   template: TicketTemplate,
-  opts: { crops?: boolean } = {},
+  opts: { crops?: boolean; markers?: boolean } = {},
 ): Promise<PreparedTicket> {
   const flags: Flag[] = [];
   const detect = await toGrey(image, DETECT_PX, true);
-  const quad = findMarkerQuad(darkBlobs(detect), detect)?.points;
+  // `markers: false`: an image from a page a person must check (D71) is never straightened.
+  const quad = opts.markers === false ? null : findMarkerQuad(darkBlobs(detect), detect)?.points;
 
   if (!quad) {
     flags.push({ code: 'MARKERS_NOT_FOUND' });
@@ -476,7 +477,21 @@ function inside(p: Point, poly: Point[]): boolean {
  * - Ink left outside the slips found (a slip without its markers, another kind of ticket): one
  *   more image, the page with the slips found whited out, so a person sees what is left.
  */
-export async function splitSlips(image: Buffer): Promise<Buffer[]> {
+/**
+ * The images of a page, and whether a person must check them all: true when something was left
+ * outside the slips found. Slips stacked deep over each other can then be cut wrongly, and what
+ * is left can hold slips whose half-covered markers still look like a frame, so none of that
+ * page's images is trusted to be straightened and read as a clean slip.
+ */
+export interface SplitPage {
+  images: Buffer[];
+  check: boolean;
+}
+
+/** An image stored with this ending is from a page a person must check: see SplitPage. */
+export const CHECK_SUFFIX = '-check.jpg';
+
+export async function splitSlips(image: Buffer): Promise<SplitPage> {
   const detect = await toGrey(image, DETECT_PX, true);
   let pool = darkBlobs(detect);
   const found: Homography[] = []; // slip millimetres → detect pixels
@@ -506,7 +521,9 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
   }
   // No slip, or one slip known only from three markers (a phone photo at an angle can look like
   // that): the page as it is, read and flagged as before.
-  if (found.length === 0 || (quads === 0 && found.length === 1)) return [image];
+  if (found.length === 0 || (quads === 0 && found.length === 1)) {
+    return { images: [image], check: false };
+  }
 
   const { data, info } = await sharp(image)
     .rotate()
@@ -575,22 +592,7 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
     }
   if (dark / pxPerMm ** 2 > MIN_REMAINDER_INK_MM2) {
     const rest = Buffer.from(data);
-    // Marker-like marks left over are whited out too, so no marker frame can be found here and
-    // this image is always flagged and checked by a person, never read as a clean slip.
-    const side = (MARKER_MM.size * pxPerMm) ** 2;
-    const leftovers = pool
-      .filter((b) => b.area >= 0.15 * side)
-      .map((b) => {
-        const c = toSrc(b.centre);
-        const r = 0.6 * Math.sqrt(b.area) * scale + 2;
-        return [
-          { x: c.x - r, y: c.y - r },
-          { x: c.x + r, y: c.y - r },
-          { x: c.x + r, y: c.y + r },
-          { x: c.x - r, y: c.y + r },
-        ];
-      });
-    for (const mask of [...masks.map((m) => m.map(toSrc)), ...leftovers]) {
+    for (const mask of masks.map((m) => m.map(toSrc))) {
       const { left, top, right, bottom } = bounds(mask);
       for (let y = top; y < bottom; y++)
         for (let x = left; x < right; x++)
@@ -598,6 +600,7 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
             rest.fill(255, (y * info.width + x) * ch, (y * info.width + x + 1) * ch);
     }
     out.push(await encode(rest, info.width, info.height));
+    return { images: out, check: true };
   }
-  return out;
+  return { images: out, check: false };
 }
