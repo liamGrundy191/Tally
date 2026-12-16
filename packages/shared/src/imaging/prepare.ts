@@ -138,13 +138,13 @@ const FRAME_RATIO = FRAME_MM.width / FRAME_MM.height;
  * Markers are the largest solid marks and the ticket fills a fair part of the picture, so small
  * print (labels, digits) can never stand in for a missing marker.
  */
-function findMarkerQuad(blobs: Blob[], img: Grey): Quad | null {
+function findMarkerQuad(blobs: Blob[], img: Grey, opts: QuadOptions = {}): Quad | null {
   // A scribbled-out correction can be a solid patch several times a marker's size, which would
   // push the markers under the size cut-off. If nothing is found, try again without the one or
   // two largest patches; the four markers must still match each other in size (D32).
   const sorted = [...blobs].sort((a, b) => b.area - a.area);
   for (let skip = 0; skip <= 2; skip++) {
-    const quad = searchQuad(sorted.slice(skip), img);
+    const quad = searchQuad(sorted.slice(skip), img, opts);
     if (quad) return quad;
   }
   return null;
@@ -155,7 +155,18 @@ interface Quad {
   blobs: Blob[];
 }
 
-function searchQuad(sorted: Blob[], img: Grey): Quad | null {
+interface QuadOptions {
+  /** How far the frame's proportions may be off (0.25 = 25%). */
+  maxRatioError?: number;
+  /** A last say on a candidate frame that passed the shape checks. */
+  accept?: (points: Point[], blobs: Blob[]) => boolean;
+}
+
+function searchQuad(
+  sorted: Blob[],
+  img: Grey,
+  { maxRatioError = 0.25, accept }: QuadOptions = {},
+): Quad | null {
   const largest = sorted[0]?.area ?? 0;
   const cands = sorted.filter((b) => b.area >= largest / 3).slice(0, 30);
   const minLongSide = 0.25 * Math.max(img.width, img.height);
@@ -178,10 +189,12 @@ function searchQuad(sorted: Blob[], img: Grey): Quad | null {
           const markerSide = Math.sqrt(areas.reduce((a, b) => a + b) / 4);
           const expectedSide = (long * MARKER_MM.size) / FRAME_MM.width;
           const size = markerSide / expectedSide;
-          if (sides > 0.3 || diagonals > 0.1 || ratio > 0.25 || size < 0.6 || size > 1.6) continue;
-          if (long < minLongSide) continue;
+          if (sides > 0.3 || diagonals > 0.1 || ratio > maxRatioError) continue;
+          if (size < 0.6 || size > 1.6 || long < minLongSide) continue;
           const score = sides + diagonals + ratio;
-          if (!best || score < best.score) best = { points: p, blobs: group, score };
+          if (best && score >= best.score) continue;
+          if (accept && !accept(p, group)) continue;
+          best = { points: p, blobs: group, score };
         }
   return best;
 }
@@ -391,13 +404,24 @@ const REMAINDER_MARGIN_MM = 5; // whited out around each slip before looking for
  */
 const MIN_REMAINDER_INK_MM2 = 100;
 const PAGE_BORDER_MM = 5; // the scanner draws dark lines along the page edges
+/**
+ * Frame proportions allowed when looking for slips on a page. Far tighter than for one slip
+ * (25%, which allows for a phone's perspective): with slips stacked, the markers of two
+ * neighbours can form a frame 25% off (D71). A flatbed scan is off by well under 1%.
+ */
+const PAGE_RATIO_ERROR = 0.07;
 
 /**
  * The marker frame of a slip that lost one corner marker (a hand-cut slip, a covered corner):
  * three marker-like blobs at a right angle, with the frame's proportions. The fourth corner is
  * where it would be; the slip is still flagged later, since its image has only three markers.
  */
-function searchTriple(pool: Blob[], img: Grey, frameLong: number | null): Quad | null {
+function searchTriple(
+  pool: Blob[],
+  img: Grey,
+  frameLong: number | null,
+  accept: (points: Point[], blobs: Blob[]) => boolean,
+): Quad | null {
   const cands = [...pool].sort((a, b) => b.area - a.area).slice(0, 30);
   const minLongSide = 0.25 * Math.max(img.width, img.height);
   let best: (Quad & { score: number }) | null = null;
@@ -424,7 +448,9 @@ function searchTriple(pool: Blob[], img: Grey, frameLong: number | null): Quad |
           const score = ratio + Math.abs(cos);
           if (best && score >= best.score) continue;
           const fourth = { x: a.x + b.x - corner.x, y: a.y + b.y - corner.y };
-          best = { points: clockwise([a, corner, b, fourth]), blobs: group, score };
+          const points = clockwise([a, corner, b, fourth]);
+          if (!accept(points, group)) continue;
+          best = { points, blobs: group, score };
         }
       }
   return best;
@@ -466,6 +492,14 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
   let pool = darkBlobs(detect);
   const found: Homography[] = []; // slip millimetres → detect pixels
   const longSides: number[] = [];
+  // A real frame holds no other marker: a frame with one inside is made of two slips' markers.
+  const accept = (points: Point[], group: Blob[]) => {
+    const mean = group.reduce((a, b) => a + b.area, 0) / group.length;
+    return !pool.some(
+      (b) =>
+        !group.includes(b) && b.area >= mean / 2 && b.area <= mean * 2 && inside(b.centre, points),
+    );
+  };
   const take = (q: Quad) => {
     const h = orient(q.points, detect);
     found.push(h);
@@ -476,7 +510,7 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
     pool = pool.filter((b) => !q.blobs.includes(b) && !inside(b.centre, area));
   };
   while (found.length < MAX_SLIPS_PER_PAGE) {
-    const q = findMarkerQuad(pool, detect);
+    const q = findMarkerQuad(pool, detect, { maxRatioError: PAGE_RATIO_ERROR, accept });
     if (!q) break;
     take(q);
   }
@@ -484,7 +518,7 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
     const frameLong = longSides.length
       ? longSides.reduce((a, b) => a + b) / longSides.length
       : null;
-    const q = searchTriple(pool, detect, frameLong);
+    const q = searchTriple(pool, detect, frameLong, accept);
     if (!q) break;
     take(q);
   }
@@ -506,19 +540,36 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
     sharp(buf, { raw: { width, height, channels: ch } })
       .jpeg({ quality: 90 })
       .toBuffer();
+  const pxPerMm = longSides.reduce((a, b) => a + b) / longSides.length / FRAME_MM.width;
+  const bounds = (poly: Point[]) => ({
+    left: Math.max(0, Math.floor(Math.min(...poly.map((p) => p.x)))),
+    top: Math.max(0, Math.floor(Math.min(...poly.map((p) => p.y)))),
+    right: Math.min(info.width, Math.ceil(Math.max(...poly.map((p) => p.x)))),
+    bottom: Math.min(info.height, Math.ceil(Math.max(...poly.map((p) => p.y)))),
+  });
+  // Where every slip's markers are (or would be), so an overlapping neighbour's marker is never
+  // cut out with a slip and taken for one of its own.
+  const half = ((MARKER_MM.size + 3) / 2) * pxPerMm * scale;
+  const markerBoxes = slips.map((h) =>
+    MARKERS_MM.map((m) => toSrc(apply(h, m))).map((c) => [
+      { x: c.x - half, y: c.y - half },
+      { x: c.x + half, y: c.y - half },
+      { x: c.x + half, y: c.y + half },
+      { x: c.x - half, y: c.y + half },
+    ]),
+  );
   const out: Buffer[] = [];
-  for (const h of slips) {
+  for (const [n, h] of slips.entries()) {
     const poly = outline(h, SLIP_MARGIN_MM).map(toSrc);
-    const left = Math.max(0, Math.floor(Math.min(...poly.map((p) => p.x))));
-    const top = Math.max(0, Math.floor(Math.min(...poly.map((p) => p.y))));
-    const right = Math.min(info.width, Math.ceil(Math.max(...poly.map((p) => p.x))));
-    const bottom = Math.min(info.height, Math.ceil(Math.max(...poly.map((p) => p.y))));
+    const others = markerBoxes.filter((_, m) => m !== n).flat();
+    const { left, top, right, bottom } = bounds(poly);
     const w = right - left;
     const hgt = bottom - top;
     const crop = Buffer.alloc(w * hgt * ch, 255);
     for (let y = 0; y < hgt; y++)
       for (let x = 0; x < w; x++) {
-        if (!inside({ x: left + x + 0.5, y: top + y + 0.5 }, poly)) continue;
+        const at = { x: left + x + 0.5, y: top + y + 0.5 };
+        if (!inside(at, poly) || others.some((box) => inside(at, box))) continue;
         data.copy(
           crop,
           (y * w + x) * ch,
@@ -531,7 +582,6 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
 
   // What is left once the slips found are whited out: ink there is something not yet read.
   const masks = slips.map((h) => outline(h, REMAINDER_MARGIN_MM));
-  const pxPerMm = longSides.reduce((a, b) => a + b) / longSides.length / FRAME_MM.width;
   let dark = 0;
   const border = Math.round(PAGE_BORDER_MM * pxPerMm);
   for (let y = border; y < detect.height - border; y++)
@@ -541,11 +591,13 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
     }
   if (dark / pxPerMm ** 2 > MIN_REMAINDER_INK_MM2) {
     const rest = Buffer.from(data);
-    const srcMasks = masks.map((m) => m.map(toSrc));
-    for (let y = 0; y < info.height; y++)
-      for (let x = 0; x < info.width; x++)
-        if (srcMasks.some((m) => inside({ x: x + 0.5, y: y + 0.5 }, m)))
-          rest.fill(255, (y * info.width + x) * ch, (y * info.width + x + 1) * ch);
+    for (const mask of masks.map((m) => m.map(toSrc))) {
+      const { left, top, right, bottom } = bounds(mask);
+      for (let y = top; y < bottom; y++)
+        for (let x = left; x < right; x++)
+          if (inside({ x: x + 0.5, y: y + 0.5 }, mask))
+            rest.fill(255, (y * info.width + x) * ch, (y * info.width + x + 1) * ch);
+    }
     out.push(await encode(rest, info.width, info.height));
   }
   return out;

@@ -112,16 +112,22 @@ describe.skipIf(!databaseUrl || !storageConfigured)('splitting an upload (step 2
   }, 60_000);
 
   it('carries on a split begun before slips were cut out, by its old page images', async () => {
-    const { uploadId } = await upload('old.pdf', 2);
-    // Split before D71: page 2 stored as pages/<id>/1.jpg, with ticket number 1.
-    await storage.put(`pages/${uploadId}/1.jpg`, Buffer.from('x'), 'image/jpeg');
+    const { uploadId } = await upload('old.pdf', 3, sheetsPdf);
+    // Split before D71: page 3 stored as pages/<id>/2.jpg, with ticket number 2.
+    await storage.put(`pages/${uploadId}/2.jpg`, Buffer.from('x'), 'image/jpeg');
     await prisma.ticket.create({
-      data: { uploadId, pageIndex: 1, s3KeyPage: `pages/${uploadId}/1.jpg` },
+      data: { uploadId, pageIndex: 2, s3KeyPage: `pages/${uploadId}/2.jpg` },
     });
     await split(uploadId);
-    // Page 1 is split now (ticket 0); page 2 is not split a second time.
-    expect(await pagesOf(uploadId)).toEqual([0, 1]);
-  });
+    // Pages 1 and 2 are cut into their four slips, numbered after the old ticket; page 3 is not
+    // split a second time.
+    expect(await pagesOf(uploadId)).toEqual([2, 30, 31, 32, 33, 40, 41, 42, 43]);
+    // Every slip's image is stored under the name its ticket gives.
+    const tickets = await prisma.ticket.findMany({ where: { uploadId } });
+    for (const t of tickets.filter((t) => t.pageIndex >= 30)) {
+      expect(await storage.get(t.s3KeyPage), t.s3KeyPage).not.toBeNull();
+    }
+  }, 60_000);
 
   it('does not lose the other pages when one fails, and records it on the last attempt', async () => {
     const { uploadId } = await upload('flaky.pdf', 3);

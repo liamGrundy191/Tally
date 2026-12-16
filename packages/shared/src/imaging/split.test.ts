@@ -137,6 +137,42 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     expect(images).toHaveLength(2);
   });
 
+  it('never takes the markers of two neighbouring slips for one slip', async () => {
+    // Both slips lost a bottom marker: the top markers of one and the next form a frame of
+    // nearly the right shape, which would cut half of each and read it unflagged.
+    const torn = await written(await withoutMarkers(['bottomRight']));
+    for (const gapMm of [0, -3]) {
+      const images = await splitSlips(await page([torn, torn, torn], { gapMm }));
+      expect(await flagsOf(images), `gap ${gapMm} mm`).toEqual([
+        ['MARKERS_NOT_FOUND'],
+        ['MARKERS_NOT_FOUND'],
+        ['MARKERS_NOT_FOUND'],
+      ]);
+      for (const image of images) {
+        const { height } = await sharp(image).metadata();
+        expect(height! / px(SLIP_MM.height + 4), `gap ${gapMm} mm`).toBeCloseTo(1, 1);
+      }
+    }
+  });
+
+  it('sends on a slip without markers written in light pen', async () => {
+    const light = async (b: Buffer) => {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${px(SLIP_MM.width)}" height="${px(SLIP_MM.height)}">
+        <text x="${px(40)}" y="${px(42)}" font-size="${px(8)}" font-family="sans-serif" fill="#5a5aa0">SOMEWHERE</text>
+        <text x="${px(20)}" y="${px(64)}" font-size="${px(8)}" font-family="sans-serif" fill="#5a5aa0">08 00  04 00  12 00</text>
+      </svg>`;
+      return sharp(b)
+        .composite([{ input: Buffer.from(svg) }])
+        .png()
+        .toBuffer();
+    };
+    const bare = await light(
+      await withoutMarkers(['topLeft', 'topRight', 'bottomLeft', 'bottomRight']),
+    );
+    const images = await splitSlips(await page([slip, bare]));
+    expect(await flagsOf(images)).toEqual([[], ['MARKERS_NOT_FOUND']]);
+  });
+
   it('keeps a page with no slip on it exactly as scanned', async () => {
     const blank = await sharp({ create: { ...A4, channels: 3, background: '#ffffff' } })
       .jpeg()

@@ -46,7 +46,7 @@ export class Splitter {
     const stopAt = Date.now() + deadlineMs;
     const upload = await this.prisma.upload.findUnique({
       where: { id: uploadId },
-      include: { tickets: { select: { s3KeyPage: true } } },
+      include: { tickets: { select: { s3KeyPage: true, pageIndex: true } } },
     });
     const original = upload?.s3KeyOriginal;
     if (!upload || !original) return; // already split
@@ -55,6 +55,10 @@ export class Splitter {
     const done = new Set(
       upload.tickets.map((t) => Number(/\/(\d+)(?:-\d+)?\.jpg$/.exec(t.s3KeyPage)?.[1])),
     );
+    // A split begun before D71 numbered its tickets by page alone; the slips of the pages left
+    // are numbered after them, so no two tickets of the upload share a number.
+    const old = upload.tickets.filter((t) => /\/\d+\.jpg$/.test(t.s3KeyPage));
+    const base = old.length ? (Math.max(...old.map((t) => t.pageIndex)) + 1) * SLOTS_PER_PAGE : 0;
     const pages = upload.pageCount!;
     const failed: number[] = [];
     let replaced = false;
@@ -91,7 +95,7 @@ export class Splitter {
               await this.storage.put(s3KeyPage, slipImage, 'image/jpeg');
               tickets.push({
                 uploadId,
-                pageIndex: page * SLOTS_PER_PAGE + slip,
+                pageIndex: base + page * SLOTS_PER_PAGE + slip,
                 s3KeyPage,
                 ...(upload.freeForm && { freeForm: true, status: 'needs_manual_entry' as const }),
               });
