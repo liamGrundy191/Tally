@@ -364,3 +364,10 @@ Until now, results were judged by eye on four tickets. Liam was wary of this ste
 - **Fix it in the world first, then in the code.** Scanner and phone-app options were weighed with the owner; the code change won because it keeps the employee's habit and the rest of the system untouched: each slip is cut out at upload and everything after still sees one slip per image.
 - **"Nothing lost" over "nothing extra".** Slips missing a corner marker are still cut out and flagged; ink left anywhere else on the page goes to a person. A critic before the code found a re-run bug that would have skipped pages and deleted the original, which became a test.
 - **Tuned on the real scan without sending it anywhere.** The cut-outs were checked locally on the trial page images (free, no AI reading), and the thresholds come from those measurements.
+
+### 42. One workplace, several names
+
+- **A client request answered with no new feature.** Some places go by several names, sometimes completely different ones. The owner's first idea was to extend the spelling list; the developer checked the code first and found the list already took any number of names per place. The work became a test that locks this in and plainer instructions on screen.
+- **Checking found a real flaw nearby.** Tally compared names, not places: a ticket that looked like two names of the same place was asked about as if it could be two places. Harmless (it asked more, never less) but tiresome for the person checking. Tally now knows which place each name belongs to, and still asks when a look-alike belongs to a different place.
+- **Change the checks, not what the AI sees.** The list sent to the reading model stayed exactly the same, so its instructions, its cost and its saved readings were untouched.
+- **Merged on local tests when CI was down.** Docker Hub refused GitHub's downloads for hours, so the owner chose to merge on the full local test suite, after bringing in a parallel session's work and testing the two together.
