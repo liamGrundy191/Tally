@@ -14,13 +14,17 @@ import { createAdmin } from '../src/users/create-admin.ts';
 import { databaseUrl, databaseUrlFor, testDatabase } from './helpers/test-db.ts';
 
 const run = promisify(execFile);
-const IMAGE = 'postgres:16.16-alpine'; // docker/compose.dev.yml and .github/workflows/ci.yml
+const IMAGE = 'postgres:16.16-alpine'; // docker/compose.dev.yml
+// CI's copy of the same image (.github/workflows/ci.yml, D74).
+const CI_IMAGE = `mirror.gcr.io/library/${IMAGE}`;
 
 async function postgresContainer() {
   try {
     // The one serving the test database's port: another Postgres (the home Tally) may be running.
     const port = new URL(databaseUrl!).port || '5432';
-    const filters = ['--filter', `ancestor=${IMAGE}`, '--filter', `publish=${port}`];
+    // Two ancestor filters match either image.
+    const filters = ['--filter', `ancestor=${IMAGE}`, '--filter', `ancestor=${CI_IMAGE}`];
+    filters.push('--filter', `publish=${port}`);
     const { stdout } = await run('docker', ['ps', '-q', ...filters]);
     return stdout.trim().split('\n')[0] || undefined;
   } catch {
