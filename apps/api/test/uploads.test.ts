@@ -119,7 +119,7 @@ describe.skipIf(!databaseUrl || !storageConfigured)('uploading scans (T1.3)', ()
       tickets.map((t) => [t.upload.originalFilename, t.pageIndex, t.status, t.monthId]),
     ).toEqual([
       ['week 1.pdf', 0, 'processing', null],
-      ['week 1.pdf', 1, 'processing', null],
+      ['week 1.pdf', 10, 'processing', null], // page 2, slip 1 (D71)
       ['photo.png', 0, 'processing', null],
     ]);
     // Only the page images are kept: the file as uploaded is deleted (step 2).

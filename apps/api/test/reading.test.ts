@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { UploadResult } from '@tally/shared';
 import { FakeExtractor, type TicketExtractor } from '@tally/shared/extraction';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { SLOTS_PER_PAGE } from '../src/uploads/splitter.ts';
 import { ReadingConfig } from '../src/reading/config.ts';
 import { createAdmin } from '../src/users/create-admin.ts';
 import { startWorker } from '../src/worker.ts';
@@ -45,7 +46,8 @@ describe.skipIf(!databaseUrl || !storageConfigured)('reading tickets (T1.4)', ()
         where: { id: input.id },
         include: { upload: true },
       });
-      const name = script[ticket.upload.originalFilename]![ticket.pageIndex]!;
+      const name =
+        script[ticket.upload.originalFilename]![Math.floor(ticket.pageIndex / SLOTS_PER_PAGE)]!;
       if (stopAfter !== null && answered.length >= stopAfter) {
         stopAfter = null;
         throw Object.assign(new Error('the worker stopped'), { status: 401 }); // ends the job

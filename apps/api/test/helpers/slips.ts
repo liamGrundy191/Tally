@@ -8,6 +8,18 @@ const SLIP = { width: 157.5 * MM, height: 74.25 * MM };
 const MARGIN = 8 * MM; // white scanner margin around the slip
 let template: Uint8Array | undefined;
 
+/** A PDF of `pages` printed sheets, four slips on each, as scanned uncut (D71). */
+export async function sheetsPdf(pages: number, title: string) {
+  template ??= await renderTicketPdf();
+  const doc = await PDFDocument.create();
+  doc.setTitle(title);
+  const [sheet] = await doc.embedPdf(template, [0]);
+  for (let i = 0; i < pages; i++) {
+    doc.addPage([sheet!.width, sheet!.height]).drawPage(sheet!);
+  }
+  return doc.save();
+}
+
 /** A PDF of `pages` slips. `title` makes each file's bytes different, so it is not a duplicate. */
 export async function slipsPdf(pages: number, title: string) {
   template ??= await renderTicketPdf();

@@ -10,7 +10,7 @@ import { Storage } from '../src/storage.ts';
 import { Splitter } from '../src/uploads/splitter.ts';
 import { createAdmin } from '../src/users/create-admin.ts';
 import { Browser } from './helpers/browser.ts';
-import { slipsPdf } from './helpers/slips.ts';
+import { sheetsPdf, slipsPdf } from './helpers/slips.ts';
 import { testApp } from './helpers/test-app.ts';
 import { databaseUrl, testDatabase } from './helpers/test-db.ts';
 import { storageConfigured, testStorage } from './helpers/test-storage.ts';
@@ -35,9 +35,9 @@ describe.skipIf(!databaseUrl || !storageConfigured)('splitting an upload (step 2
   let owner: Browser;
   const split = (id: string, lastAttempt = false) => app.get(Splitter).split(id, { lastAttempt });
 
-  async function upload(name: string, pages: number) {
+  async function upload(name: string, pages: number, pdf = slipsPdf) {
     const [{ key, url }] = (await owner.send('POST', '/api/uploads/sign', { count: 1 })).body;
-    await fetch(url, { method: 'PUT', body: await slipsPdf(pages, name) });
+    await fetch(url, { method: 'PUT', body: await pdf(pages, name) });
     const { body } = await owner.send('POST', '/api/uploads/complete', {
       files: [{ key, name }],
     });
@@ -70,12 +70,12 @@ describe.skipIf(!databaseUrl || !storageConfigured)('splitting an upload (step 2
   it('carries on after a crash, skipping the pages already stored', async () => {
     const { uploadId } = await upload('crash.pdf', 3);
     // The first run stored page 0 and its ticket, then the worker died.
-    await storage.put(`pages/${uploadId}/0.jpg`, Buffer.from('x'), 'image/jpeg');
+    await storage.put(`pages/${uploadId}/0-0.jpg`, Buffer.from('x'), 'image/jpeg');
     await prisma.ticket.create({
-      data: { uploadId, pageIndex: 0, s3KeyPage: `pages/${uploadId}/0.jpg` },
+      data: { uploadId, pageIndex: 0, s3KeyPage: `pages/${uploadId}/0-0.jpg` },
     });
     await split(uploadId);
-    expect(await pagesOf(uploadId)).toEqual([0, 1, 2]);
+    expect(await pagesOf(uploadId)).toEqual([0, 10, 20]);
     expect(await prisma.upload.findUnique({ where: { id: uploadId } })).toMatchObject({
       s3KeyOriginal: null,
       failedPages: [],
@@ -92,12 +92,43 @@ describe.skipIf(!databaseUrl || !storageConfigured)('splitting an upload (step 2
     expect(await readJobs(uploadId)).toBe(1);
   });
 
+  it('makes one ticket per slip on a page, and after a crash splits only the pages not done (D71)', async () => {
+    const { uploadId } = await upload('sheets.pdf', 2, sheetsPdf);
+    // The first run stored all four slips of page 1, then the worker died.
+    for (let slip = 0; slip < 4; slip++) {
+      const s3KeyPage = `pages/${uploadId}/0-${slip}.jpg`;
+      await storage.put(s3KeyPage, Buffer.from('x'), 'image/jpeg');
+      await prisma.ticket.create({ data: { uploadId, pageIndex: slip, s3KeyPage } });
+    }
+    await split(uploadId);
+    expect(await pagesOf(uploadId)).toEqual([0, 1, 2, 3, 10, 11, 12, 13]);
+    const keys = await prisma.ticket.findMany({
+      where: { uploadId, pageIndex: { gte: 10 } },
+      orderBy: { pageIndex: 'asc' },
+    });
+    expect(keys.map((t) => t.s3KeyPage)).toEqual(
+      [0, 1, 2, 3].map((s) => `pages/${uploadId}/1-${s}.jpg`),
+    );
+  }, 60_000);
+
+  it('carries on a split begun before slips were cut out, by its old page images', async () => {
+    const { uploadId } = await upload('old.pdf', 2);
+    // Split before D71: page 2 stored as pages/<id>/1.jpg, with ticket number 1.
+    await storage.put(`pages/${uploadId}/1.jpg`, Buffer.from('x'), 'image/jpeg');
+    await prisma.ticket.create({
+      data: { uploadId, pageIndex: 1, s3KeyPage: `pages/${uploadId}/1.jpg` },
+    });
+    await split(uploadId);
+    // Page 1 is split now (ticket 0); page 2 is not split a second time.
+    expect(await pagesOf(uploadId)).toEqual([0, 1]);
+  });
+
   it('does not lose the other pages when one fails, and records it on the last attempt', async () => {
     const { uploadId } = await upload('flaky.pdf', 3);
-    storage.failing.add(`pages/${uploadId}/1.jpg`);
+    storage.failing.add(`pages/${uploadId}/1-0.jpg`);
     // Not the last attempt: the job fails so it is tried again, keeping the pages that worked.
     await expect(split(uploadId)).rejects.toThrow(/1 page\(s\) failed/);
-    expect(await pagesOf(uploadId)).toEqual([0, 2]);
+    expect(await pagesOf(uploadId)).toEqual([0, 20]);
     expect(await readJobs(uploadId)).toBe(0);
     // The last attempt: the rest is read, and the user can be told to scan page 2 again.
     await split(uploadId, true);

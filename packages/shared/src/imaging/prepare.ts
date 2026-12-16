@@ -138,7 +138,7 @@ const FRAME_RATIO = FRAME_MM.width / FRAME_MM.height;
  * Markers are the largest solid marks and the ticket fills a fair part of the picture, so small
  * print (labels, digits) can never stand in for a missing marker.
  */
-function findMarkerQuad(blobs: Blob[], img: Grey): Point[] | null {
+function findMarkerQuad(blobs: Blob[], img: Grey): Quad | null {
   // A scribbled-out correction can be a solid patch several times a marker's size, which would
   // push the markers under the size cut-off. If nothing is found, try again without the one or
   // two largest patches; the four markers must still match each other in size (D32).
@@ -150,11 +150,16 @@ function findMarkerQuad(blobs: Blob[], img: Grey): Point[] | null {
   return null;
 }
 
-function searchQuad(sorted: Blob[], img: Grey): Point[] | null {
+interface Quad {
+  points: Point[];
+  blobs: Blob[];
+}
+
+function searchQuad(sorted: Blob[], img: Grey): Quad | null {
   const largest = sorted[0]?.area ?? 0;
   const cands = sorted.filter((b) => b.area >= largest / 3).slice(0, 30);
   const minLongSide = 0.25 * Math.max(img.width, img.height);
-  let best: { points: Point[]; score: number } | null = null;
+  let best: (Quad & { score: number }) | null = null;
   for (let i = 0; i < cands.length; i++)
     for (let j = i + 1; j < cands.length; j++)
       for (let k = j + 1; k < cands.length; k++)
@@ -176,9 +181,9 @@ function searchQuad(sorted: Blob[], img: Grey): Point[] | null {
           if (sides > 0.3 || diagonals > 0.1 || ratio > 0.25 || size < 0.6 || size > 1.6) continue;
           if (long < minLongSide) continue;
           const score = sides + diagonals + ratio;
-          if (!best || score < best.score) best = { points: p, score };
+          if (!best || score < best.score) best = { points: p, blobs: group, score };
         }
-  return best?.points ?? null;
+  return best;
 }
 
 /** Marker centres in slip millimetres, in the order TL, TR, BR, BL. */
@@ -320,7 +325,7 @@ export async function prepareTicket(
 ): Promise<PreparedTicket> {
   const flags: Flag[] = [];
   const detect = await toGrey(image, DETECT_PX, true);
-  const quad = findMarkerQuad(darkBlobs(detect), detect);
+  const quad = findMarkerQuad(darkBlobs(detect), detect)?.points;
 
   if (!quad) {
     flags.push({ code: 'MARKERS_NOT_FOUND' });
@@ -372,4 +377,176 @@ export async function prepareTicket(
     quality: { brightness, sharpness: sharp_ },
     flags,
   };
+}
+
+/** Slips kept from one page at most; with a remainder this stays under the 10 page numbers each page has. */
+export const MAX_SLIPS_PER_PAGE = 8;
+const SLIP_MARGIN_MM = 2; // kept around each slip when it is cut out
+const REMAINDER_MARGIN_MM = 5; // whited out around each slip before looking for leftover ink
+/**
+ * Dark area left outside the slips found that makes one more image. A stray corner square is
+ * about 35 mm², a filled-in slip far more.
+ * shortcut: set from synthetic pages and the first real 3-per-page scan (clean pages 0–0.4 mm²,
+ * a stray square 33 mm², D71); retune if extra images show up on clean pages.
+ */
+const MIN_REMAINDER_INK_MM2 = 100;
+const PAGE_BORDER_MM = 5; // the scanner draws dark lines along the page edges
+
+/**
+ * The marker frame of a slip that lost one corner marker (a hand-cut slip, a covered corner):
+ * three marker-like blobs at a right angle, with the frame's proportions. The fourth corner is
+ * where it would be; the slip is still flagged later, since its image has only three markers.
+ */
+function searchTriple(pool: Blob[], img: Grey, frameLong: number | null): Quad | null {
+  const cands = [...pool].sort((a, b) => b.area - a.area).slice(0, 30);
+  const minLongSide = 0.25 * Math.max(img.width, img.height);
+  let best: (Quad & { score: number }) | null = null;
+  for (let i = 0; i < cands.length; i++)
+    for (let j = i + 1; j < cands.length; j++)
+      for (let k = j + 1; k < cands.length; k++) {
+        const group = [cands[i]!, cands[j]!, cands[k]!];
+        const areas = group.map((b) => b.area);
+        if (Math.max(...areas) / Math.min(...areas) > 3) continue;
+        for (let c = 0; c < 3; c++) {
+          const corner = group[c]!.centre;
+          const [a, b] = group.filter((_, n) => n !== c).map((g) => g.centre) as [Point, Point];
+          const la = distance(a, corner);
+          const lb = distance(b, corner);
+          const cos =
+            ((a.x - corner.x) * (b.x - corner.x) + (a.y - corner.y) * (b.y - corner.y)) / (la * lb);
+          const long = Math.max(la, lb);
+          const ratio = Math.abs(long / Math.min(la, lb) - FRAME_RATIO) / FRAME_RATIO;
+          const markerSide = Math.sqrt(areas.reduce((s, v) => s + v) / 3);
+          const size = markerSide / ((long * MARKER_MM.size) / FRAME_MM.width);
+          if (Math.abs(cos) > 0.17 || ratio > 0.07 || size < 0.6 || size > 1.6) continue;
+          if (long < minLongSide) continue;
+          if (frameLong !== null && Math.abs(long - frameLong) / frameLong > 0.07) continue;
+          const score = ratio + Math.abs(cos);
+          if (best && score >= best.score) continue;
+          const fourth = { x: a.x + b.x - corner.x, y: a.y + b.y - corner.y };
+          best = { points: clockwise([a, corner, b, fourth]), blobs: group, score };
+        }
+      }
+  return best;
+}
+
+/** The slip's outline plus a margin, in the image the homography maps into (clockwise). */
+const outline = (slipToImg: Homography, marginMm: number): Point[] =>
+  [
+    { x: -marginMm, y: -marginMm },
+    { x: SLIP_MM.width + marginMm, y: -marginMm },
+    { x: SLIP_MM.width + marginMm, y: SLIP_MM.height + marginMm },
+    { x: -marginMm, y: SLIP_MM.height + marginMm },
+  ].map((p) => apply(slipToImg, p));
+
+/** Inside a convex polygon whose points go round in one direction. */
+function inside(p: Point, poly: Point[]): boolean {
+  let sign = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    if (cross === 0) continue;
+    if (sign === 0) sign = Math.sign(cross);
+    else if (Math.sign(cross) !== sign) return false;
+  }
+  return true;
+}
+
+/**
+ * Pipeline step 2 for a page of printed slips (D71): one image per slip on the page, top to
+ * bottom, each cut out with everything outside the slip whited out, so a neighbouring slip can
+ * never be read with it. Straightening is left to prepareTicket, as for any scan.
+ * - No slip found: the page as it is (one ticket, flagged later as today).
+ * - Ink left outside the slips found (a slip without its markers, another kind of ticket): one
+ *   more image, the page with the slips found whited out, so a person sees what is left.
+ */
+export async function splitSlips(image: Buffer): Promise<Buffer[]> {
+  const detect = await toGrey(image, DETECT_PX, true);
+  let pool = darkBlobs(detect);
+  const found: Homography[] = []; // slip millimetres → detect pixels
+  const longSides: number[] = [];
+  const take = (q: Quad) => {
+    const h = orient(q.points, detect);
+    found.push(h);
+    const s = [0, 1, 2, 3].map((n) => distance(q.points[n]!, q.points[(n + 1) % 4]!));
+    longSides.push(Math.max(s[0]! + s[2]!, s[1]! + s[3]!) / 2);
+    // Marks inside a slip found (its markers, a scribbled-out box) take no further part.
+    const area = outline(h, SLIP_MARGIN_MM);
+    pool = pool.filter((b) => !q.blobs.includes(b) && !inside(b.centre, area));
+  };
+  while (found.length < MAX_SLIPS_PER_PAGE) {
+    const q = findMarkerQuad(pool, detect);
+    if (!q) break;
+    take(q);
+  }
+  while (found.length < MAX_SLIPS_PER_PAGE) {
+    const frameLong = longSides.length
+      ? longSides.reduce((a, b) => a + b) / longSides.length
+      : null;
+    const q = searchTriple(pool, detect, frameLong);
+    if (!q) break;
+    take(q);
+  }
+  if (found.length === 0) return [image];
+
+  const { data, info } = await sharp(image)
+    .rotate()
+    .flatten({ background: '#ffffff' })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const ch = info.channels;
+  const scale = info.width / detect.width;
+  const toSrc = (p: Point) => ({ x: p.x * scale, y: p.y * scale });
+  const centreY = (h: Homography) => apply(h, { x: SLIP_MM.width / 2, y: SLIP_MM.height / 2 }).y;
+  const slips = [...found].sort((a, b) => centreY(a) - centreY(b));
+
+  const encode = (buf: Buffer, width: number, height: number) =>
+    sharp(buf, { raw: { width, height, channels: ch } })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+  const out: Buffer[] = [];
+  for (const h of slips) {
+    const poly = outline(h, SLIP_MARGIN_MM).map(toSrc);
+    const left = Math.max(0, Math.floor(Math.min(...poly.map((p) => p.x))));
+    const top = Math.max(0, Math.floor(Math.min(...poly.map((p) => p.y))));
+    const right = Math.min(info.width, Math.ceil(Math.max(...poly.map((p) => p.x))));
+    const bottom = Math.min(info.height, Math.ceil(Math.max(...poly.map((p) => p.y))));
+    const w = right - left;
+    const hgt = bottom - top;
+    const crop = Buffer.alloc(w * hgt * ch, 255);
+    for (let y = 0; y < hgt; y++)
+      for (let x = 0; x < w; x++) {
+        if (!inside({ x: left + x + 0.5, y: top + y + 0.5 }, poly)) continue;
+        data.copy(
+          crop,
+          (y * w + x) * ch,
+          ((top + y) * info.width + left + x) * ch,
+          ((top + y) * info.width + left + x + 1) * ch,
+        );
+      }
+    out.push(await encode(crop, w, hgt));
+  }
+
+  // What is left once the slips found are whited out: ink there is something not yet read.
+  const masks = slips.map((h) => outline(h, REMAINDER_MARGIN_MM));
+  const pxPerMm = longSides.reduce((a, b) => a + b) / longSides.length / FRAME_MM.width;
+  let dark = 0;
+  const border = Math.round(PAGE_BORDER_MM * pxPerMm);
+  for (let y = border; y < detect.height - border; y++)
+    for (let x = border; x < detect.width - border; x++) {
+      if (detect.data[y * detect.width + x]! >= 80) continue;
+      if (!masks.some((m) => inside({ x: x + 0.5, y: y + 0.5 }, m))) dark++;
+    }
+  if (dark / pxPerMm ** 2 > MIN_REMAINDER_INK_MM2) {
+    const rest = Buffer.from(data);
+    const srcMasks = masks.map((m) => m.map(toSrc));
+    for (let y = 0; y < info.height; y++)
+      for (let x = 0; x < info.width; x++)
+        if (srcMasks.some((m) => inside({ x: x + 0.5, y: y + 0.5 }, m)))
+          rest.fill(255, (y * info.width + x) * ch, (y * info.width + x + 1) * ch);
+    out.push(await encode(rest, info.width, info.height));
+  }
+  return out;
 }
