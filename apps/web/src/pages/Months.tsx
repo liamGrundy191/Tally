@@ -85,7 +85,7 @@ function DeleteWarning({ m }: { m: MonthSummary }) {
   );
 }
 
-/** One line per upload still being read; the finished ones as one count. */
+/** One line per upload still being read, under a heading; the finished ones as one count. */
 export function UploadsProgress() {
   const progress = useProgress();
   if (progress.error)
@@ -96,6 +96,11 @@ export function UploadsProgress() {
   if (uploads.length === 0) return null;
   return (
     <Box sx={{ mt: 1 }}>
+      {lines.length > 0 && (
+        <Typography component="h2" sx={{ fontWeight: 700, fontSize: '1.05rem' }}>
+          Being read now
+        </Typography>
+      )}
       <List dense disablePadding>
         {lines.map((u) => {
           const read = Object.values(u.tickets).reduce((a, b) => a + b, 0) - u.tickets.processing;
