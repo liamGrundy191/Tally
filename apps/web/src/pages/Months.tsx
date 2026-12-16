@@ -1,4 +1,4 @@
-// Home, the month page and the uploads still being read (section 9).
+// The months page, the month page, and the uploads still being read (section 9).
 import {
   Alert,
   Box,
@@ -54,7 +54,6 @@ import {
 import { dayOf } from '../review/flags.tsx';
 import { ConfirmDialog, REMOVE } from '../review/Review.tsx';
 import { ErrorMessage, Page, dateInIsrael } from './simple.tsx';
-import { Upload } from './Upload.tsx';
 
 const STATUS: Record<TicketStatus, string> = {
   processing: 'Being read',
@@ -264,7 +263,7 @@ function MonthCard({ m, label }: { m: MonthSummary; label: string }) {
 }
 
 /** Tickets read without a date belong to no month yet (D45). */
-function WaitingForDate() {
+export function WaitingForDate() {
   const review = useWaitingCount('needs_review');
   const manual = useWaitingCount('needs_manual_entry');
   const waiting = (review.data?.total ?? 0) + (manual.data?.total ?? 0);
@@ -304,47 +303,66 @@ function WaitingForDate() {
 
 const newest = (a: MonthSummary, b: MonthSummary) => b.year - a.year || b.month - a.month;
 
-/** Home (Liam, D63): the current and previous month, and uploading on the right. */
-export function Home() {
+/** The months page (T5.2; was Home, D63): the current and previous month. */
+export function Months() {
   const months = useMonths();
   const shown = [...(months.data ?? [])].sort(newest).slice(0, 2);
   return (
-    <Box>
+    <Box sx={{ maxWidth: 860 }}>
       <Typography variant="h4" component="h1" sx={{ mb: 3 }}>
         Your months
       </Typography>
-      <Box
-        sx={{
-          display: 'grid',
-          gap: 4,
-          gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 400px' },
-          alignItems: 'start',
-        }}
-      >
-        <Box>
-          {months.error ? (
-            <ErrorMessage message={months.error.message} retry={() => void months.refetch()} />
-          ) : months.isPending ? (
-            <Typography>Loading the months…</Typography>
-          ) : shown.length === 0 ? (
-            <Paper sx={{ p: 3, mb: 2.5 }}>
-              <Typography>
-                No months yet. Upload the first scans on the right: Tally reads each ticket and
-                files it under the month written on it.
-              </Typography>
-            </Paper>
-          ) : (
-            shown.map((m, i) => (
-              <MonthCard key={m.id} m={m} label={i === 0 ? 'Current month' : 'Previous month'} />
-            ))
-          )}
-          <WaitingForDate />
-        </Box>
-        <Paper component="section" aria-label="Upload scans" sx={{ p: 3 }}>
-          <Upload embedded />
-          <UploadsProgress />
+      {months.error ? (
+        <ErrorMessage message={months.error.message} retry={() => void months.refetch()} />
+      ) : months.isPending ? (
+        <Typography>Loading the months…</Typography>
+      ) : shown.length === 0 ? (
+        <Paper
+          sx={{ p: 3, mb: 2.5, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}
+        >
+          <Typography sx={{ flex: 1, minWidth: 240 }}>
+            No months yet. Add the first scans: Tally reads each ticket and files it under the month
+            written on it.
+          </Typography>
+          <Button variant="contained" component={Link} to="/">
+            Add tickets
+          </Button>
         </Paper>
-      </Box>
+      ) : (
+        shown.map((m, i) => (
+          <MonthCard key={m.id} m={m} label={i === 0 ? 'Current month' : 'Previous month'} />
+        ))
+      )}
+      <WaitingForDate />
+    </Box>
+  );
+}
+
+/** On the main page (T5.2): what is waiting for a person, each with the way to it. */
+export function WhatWaits() {
+  const months = useMonths();
+  if (months.error)
+    return <ErrorMessage message={months.error.message} retry={() => void months.refetch()} />;
+  const toCheck = [...(months.data ?? [])]
+    .filter((m) => m.status === 'open' && needReview(m.tickets) > 0)
+    .sort(newest);
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      {toCheck.map((m) => (
+        <Paper
+          key={m.id}
+          role="note"
+          sx={{ px: 2.5, py: 1.5, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}
+        >
+          <Typography sx={{ flex: 1, minWidth: 220 }}>
+            <b>{monthName(m)}</b>: {plural(needReview(m.tickets), 'ticket')} to check
+          </Typography>
+          <Button variant="outlined" component={Link} to={`/months/${m.id}`}>
+            Open {monthName(m)}
+          </Button>
+        </Paper>
+      ))}
+      <WaitingForDate />
     </Box>
   );
 }

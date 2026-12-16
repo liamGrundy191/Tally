@@ -233,9 +233,9 @@ export function ReviewNext() {
       )}
       <Button
         component={Link}
-        to={queue.base === '/review' ? '/' : queue.base.replace(/\/check$/, '')}
+        to={queue.base === '/review' ? '/months' : queue.base.replace(/\/check$/, '')}
       >
-        {queue.base === '/review' ? 'Back to Home' : 'Back to the month'}
+        {queue.base === '/review' ? 'Back to the months' : 'Back to the month'}
       </Button>
     </Stack>
   );
