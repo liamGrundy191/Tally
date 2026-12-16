@@ -62,6 +62,8 @@ export function sameReading(field: FieldKey, a: string, b: string): boolean {
 export interface ReconcileOptions {
   /** The agency's list of workplaces, when the passes were given it. */
   knownWorkplaces?: readonly string[];
+  /** The place each workplace spelling belongs to, so two spellings of one place never compete (D73). */
+  placeOf?: ReadonlyMap<string, string>;
   /** The known first names, when the passes were given them (D28). */
   knownNames?: readonly string[];
   /** The tie-break read (pass C, D27). It only improves suggestions; it never settles a field. */
@@ -189,8 +191,14 @@ export function reconcilePasses(
     const written = [offered(a.fields[field]), offered(b.fields[field])].filter(
       (t): t is string => !isBlank(t),
     );
+    const place = (s: string) => (field === 'workplace' && opts.placeOf?.get(s)) || s;
+    const same = (x: string, y: string) => place(x) === place(y);
     const agreed =
-      ma !== null && ma === mb && written.length > 0 && written.every((t) => resemblesEntry(t, ma));
+      ma !== null &&
+      mb !== null &&
+      same(ma, mb) &&
+      written.length > 0 &&
+      written.every((t) => resemblesEntry(t, ma) || resemblesEntry(t, mb));
     // A name read clearly as something else ("Dina" for the list's "Dana") may be a new worker:
     // the list only settles a name the readings were unsure of, or read exactly as the entry.
     const clearlyOther =
@@ -214,7 +222,7 @@ export function reconcilePasses(
     const alsoFits = agreed
       ? list.filter(
           (e) =>
-            e !== ma &&
+            !same(e, ma!) &&
             written.some((t) => (field === 'workplace' ? resemblesEntry : looksAlike)(t, e)),
         )
       : [];

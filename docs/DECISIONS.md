@@ -749,3 +749,9 @@ Liam weighed cheaper ways to read the tickets, as about 1,000 tickets a month co
 - **A model run on the laptop.** Too weak on Hebrew handwriting and too slow without a strong graphics card; the reviewer's time would cost more than it saves.
 
 The cheaper Claude model was already tried and made too many mistakes. The cost lever that stays open is the third reading (D27), decided after the December trial from its own figures.
+
+## D73 · One workplace, several names (Liam, client request)
+
+Some places go by several names, sometimes completely different ones. No new feature was needed: a workplace list line already takes any number of spellings, `משק ברזלי = Golan Farm = Hadar Packing`, and all of them are one place, named on its Excel sheet by the first Hebrew spelling on the line (D36). The Spelling lists page now says so, with that example, and says to start the line with the Hebrew name wanted on the sheet.
+
+- **Fixed while checking:** the reading checks compared spellings, not places. A ticket that fitted two spellings of the same place (common once "Same place" answers add spellings, D45) was asked about as if it could be two places, and two readings that chose different spellings of one place counted as a disagreement. The checks now know which place each spelling belongs to; a look-alike of a _different_ place is still asked. The list the model sees is unchanged, so the reading instructions and saved readings (D65) are too.

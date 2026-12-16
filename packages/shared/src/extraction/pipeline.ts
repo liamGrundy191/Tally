@@ -37,6 +37,8 @@ export interface BatchOptions {
   template: TicketTemplate;
   settings: RuleSettings;
   knownWorkplaces?: readonly string[];
+  /** The place each workplace spelling belongs to (D73); only for checking, never sent to the model. */
+  placeOf?: ReadonlyMap<string, string>;
   knownNames?: readonly string[];
   /** Tickets read at the same time (plan: worker concurrency 4; batch mode: all of them). */
   concurrency?: number;
@@ -79,7 +81,7 @@ export async function readBatch(items: readonly BatchItem[], opts: BatchOptions)
       secondLook: null,
     };
     const full = { ...input, knownWorkplaces, knownNames };
-    const lists = { knownWorkplaces, knownNames };
+    const lists = { knownWorkplaces, knownNames, placeOf: opts.placeOf };
     try {
       if (opts.canSpend && !opts.canSpend()) throw new Error('not read: spending cap reached');
       // Both passes at once: faster, and in batch mode a whole round becomes one batch.
@@ -125,6 +127,7 @@ export async function readBatch(items: readonly BatchItem[], opts: BatchOptions)
       const retry = checkExtraction(a2, b2, opts.settings, {
         knownWorkplaces,
         knownNames: names,
+        placeOf: opts.placeOf,
       });
       t.checked = withRetriedName(t.checked, retry);
       t.secondLook = { candidates, settled: retry.nameFromList };

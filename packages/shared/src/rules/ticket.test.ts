@@ -619,6 +619,54 @@ describe('workplace list (D25)', () => {
     expect(r.workplaceFromList).toBe(false);
   });
 
+  // One place may have several spellings on its list line, even unlike ones (D73).
+  const onePlace = {
+    knownWorkplaces: ['בית שלו', 'בית שלב', 'Golan Farm'],
+    placeOf: new Map([
+      ['בית שלו', 'בית שלו'],
+      ['בית שלב', 'בית שלו'],
+      ['Golan Farm', 'בית שלו'],
+    ]),
+  };
+
+  it('does not ask when the look-alike is another spelling of the same place (D73)', () => {
+    const r = checkExtraction(
+      pass({ workplace: 'בית שלו' }, { workplaceMatch: 'בית שלו' }),
+      pass({ workplace: 'בית שלו' }, { workplaceMatch: 'בית שלו' }),
+      settings,
+      onePlace,
+    );
+    expect(r.flags).toEqual([]);
+    expect(r.workplaceFromList).toBe(true);
+  });
+
+  it('settles the place when the two readings chose two of its spellings (D73)', () => {
+    const r = checkExtraction(
+      pass({ workplace: 'בית שלו' }, { workplaceMatch: 'בית שלו' }),
+      pass({ workplace: 'בית שלב' }, { workplaceMatch: 'בית שלב' }),
+      settings,
+      onePlace,
+    );
+    expect(r.flags).toEqual([]);
+    expect(r.workplaceFromList).toBe(true);
+  });
+
+  it('still asks when the look-alike belongs to a different place (D73)', () => {
+    const r = checkExtraction(
+      pass({ workplace: 'בית שלו' }, { workplaceMatch: 'בית שלו' }),
+      pass({ workplace: 'בית שלו' }, { workplaceMatch: 'בית שלו' }),
+      settings,
+      {
+        knownWorkplaces: ['בית שלו', 'בית שלב'],
+        placeOf: new Map([
+          ['בית שלו', 'בית שלו'],
+          ['בית שלב', 'בית שלב'],
+        ]),
+      },
+    );
+    expect(codes(r.flags)).toEqual(['MATCH_AMBIGUOUS:workplace']);
+  });
+
   it('does nothing extra when no list was used', () => {
     expect(checkExtraction(pass(), pass(), settings).flags).toEqual([]);
   });

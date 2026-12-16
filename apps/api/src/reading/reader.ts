@@ -113,6 +113,7 @@ export class Reader {
       template: TEMPLATE_V1,
       settings: this.config.settings(),
       knownWorkplaces: [...placeOf.keys()],
+      placeOf,
       knownNames,
       concurrency: batch ? items.length : CONCURRENCY,
     });
