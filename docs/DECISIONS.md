@@ -755,3 +755,11 @@ The cheaper Claude model was already tried and made too many mistakes. The cost 
 Some places go by several names, sometimes completely different ones. No new feature was needed: a workplace list line already takes any number of spellings, `משק ברזלי = Golan Farm = Hadar Packing`, and all of them are one place, named on its Excel sheet by the first Hebrew spelling on the line (D36). The Spelling lists page now says so, with that example, and says to start the line with the Hebrew name wanted on the sheet.
 
 - **Fixed while checking:** the reading checks compared spellings, not places. A ticket that fitted two spellings of the same place (common once "Same place" answers add spellings, D45) was asked about as if it could be two places, and two readings that chose different spellings of one place counted as a disagreement. The checks now know which place each spelling belongs to; a look-alike of a _different_ place is still asked. The list the model sees is unchanged, so the reading instructions and saved readings (D65) are too.
+
+## D74 · CI works around GitHub's broken Docker Hub login (Liam)
+
+From 16 December 2026 every CI run failed before any code ran: GitHub's runners come with a Docker Hub login saved under GitHub's own account, Docker Hub rejects it, and Docker stops there instead of downloading anonymously (reported as actions/runner-images #15549). A diagnostic run showed the same download works with that login removed, and from Google's copy of Docker Hub (`mirror.gcr.io`, same image digest). Nothing in the repository was involved: no secrets, no login step.
+
+- **The CI database comes from `mirror.gcr.io`;** every job that downloads images runs `docker logout` first (CI and the deploy). Tally, its Dockerfiles and the home laptop are unchanged.
+- **Waiting for GitHub was rejected:** red CI hides real failures, and two merges had already gone in on local tests alone.
+- Without a login, Docker Hub limits downloads per address, so the image job may now and then need a re-run. Remove the workaround once GitHub fixes the login.

@@ -17,7 +17,9 @@ jobs:
     services:
       # The database tests (apps/api) each use their own empty schema in this throwaway database.
       postgres:
-        image: postgres:16.16-alpine
+        # Google's copy of the Docker Hub image (same digest): services start before any step could
+        # remove the runner's broken Docker Hub login (runner-images #15549).
+        image: mirror.gcr.io/library/postgres:16.16-alpine
         env:
           POSTGRES_USER: tally
           POSTGRES_PASSWORD: tally-ci-only
@@ -42,6 +44,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      # shortcut: the runner's saved Docker Hub login is rejected (runner-images #15549), and Docker
+      # stops at it instead of pulling anonymously. Remove once GitHub fixes it.
+      - run: docker logout
       # File storage for the upload tests (apps/api), each in its own bucket. A step, not a service:
       # the MinIO image needs its "server" arguments (D40).
       - name: Start MinIO
@@ -75,6 +80,9 @@ jobs:
       LOCAL: docker compose -p tally-local -f docker/compose.prod.yml -f docker/compose.local.yml --env-file docker/local.env
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # shortcut: the runner's saved Docker Hub login is rejected (runner-images #15549), and Docker
+      # stops at it instead of pulling anonymously. Remove once GitHub fixes it.
+      - run: docker logout
       - run: docker build -f docker/app.Dockerfile -t tally-app:local .
       - run: docker build -f docker/web.Dockerfile -t tally-web:local .
       - run: sh docker/scan-image.sh tally-app:local /app && sh docker/scan-image.sh tally-web:local /srv
