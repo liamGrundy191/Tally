@@ -487,7 +487,12 @@ function ChosenList({ list, remove }: { list: Item[]; remove: (i: Item) => void 
           disableGutters
           divider
           secondaryAction={
-            <Button aria-label={`Remove ${i.file.name}`} onClick={() => remove(i)}>
+            // Red is for removing (D63), shown as the pointer reaches it (Liam).
+            <Button
+              aria-label={`Remove ${i.file.name}`}
+              onClick={() => remove(i)}
+              sx={{ '&:hover': { color: 'error.main', bgcolor: 'transparent' } }}
+            >
               Remove
             </Button>
           }
