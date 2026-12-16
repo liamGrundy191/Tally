@@ -155,6 +155,29 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     }
   });
 
+  it('finds slips with a solid, marker-sized patch inside (a scribbled-out box)', async () => {
+    const patch = {
+      input: {
+        create: { width: px(6), height: px(6), channels: 3 as const, background: '#000000' },
+      },
+      left: px(60),
+      top: px(48),
+    };
+    const scribbled = await sharp(await written(slip))
+      .composite([patch])
+      .png()
+      .toBuffer();
+    const images = await splitSlips(await page([scribbled, await written(slip), scribbled]));
+    expect(await flagsOf(images)).toEqual([[], [], []]);
+  });
+
+  it('never sends what is left of a page as a clean slip: its leftover markers are whited out', async () => {
+    // A slip with two markers left cannot be found; the rest of the page holds it.
+    const half = await written(await withoutMarkers(['topRight', 'bottomRight']));
+    const images = await splitSlips(await page([await written(slip), half]));
+    expect(await flagsOf(images)).toEqual([[], ['MARKERS_NOT_FOUND']]);
+  });
+
   it('sends on a slip without markers written in light pen', async () => {
     const light = async (b: Buffer) => {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${px(SLIP_MM.width)}" height="${px(SLIP_MM.height)}">

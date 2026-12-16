@@ -158,14 +158,12 @@ interface Quad {
 interface QuadOptions {
   /** How far the frame's proportions may be off (0.25 = 25%). */
   maxRatioError?: number;
-  /** A last say on a candidate frame that passed the shape checks. */
-  accept?: (points: Point[], blobs: Blob[]) => boolean;
 }
 
 function searchQuad(
   sorted: Blob[],
   img: Grey,
-  { maxRatioError = 0.25, accept }: QuadOptions = {},
+  { maxRatioError = 0.25 }: QuadOptions = {},
 ): Quad | null {
   const largest = sorted[0]?.area ?? 0;
   const cands = sorted.filter((b) => b.area >= largest / 3).slice(0, 30);
@@ -192,9 +190,7 @@ function searchQuad(
           if (sides > 0.3 || diagonals > 0.1 || ratio > maxRatioError) continue;
           if (size < 0.6 || size > 1.6 || long < minLongSide) continue;
           const score = sides + diagonals + ratio;
-          if (best && score >= best.score) continue;
-          if (accept && !accept(p, group)) continue;
-          best = { points: p, blobs: group, score };
+          if (!best || score < best.score) best = { points: p, blobs: group, score };
         }
   return best;
 }
@@ -416,12 +412,7 @@ const PAGE_RATIO_ERROR = 0.07;
  * three marker-like blobs at a right angle, with the frame's proportions. The fourth corner is
  * where it would be; the slip is still flagged later, since its image has only three markers.
  */
-function searchTriple(
-  pool: Blob[],
-  img: Grey,
-  frameLong: number | null,
-  accept: (points: Point[], blobs: Blob[]) => boolean,
-): Quad | null {
+function searchTriple(pool: Blob[], img: Grey, frameLong: number | null): Quad | null {
   const cands = [...pool].sort((a, b) => b.area - a.area).slice(0, 30);
   const minLongSide = 0.25 * Math.max(img.width, img.height);
   let best: (Quad & { score: number }) | null = null;
@@ -448,9 +439,7 @@ function searchTriple(
           const score = ratio + Math.abs(cos);
           if (best && score >= best.score) continue;
           const fourth = { x: a.x + b.x - corner.x, y: a.y + b.y - corner.y };
-          const points = clockwise([a, corner, b, fourth]);
-          if (!accept(points, group)) continue;
-          best = { points, blobs: group, score };
+          best = { points: clockwise([a, corner, b, fourth]), blobs: group, score };
         }
       }
   return best;
@@ -492,14 +481,6 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
   let pool = darkBlobs(detect);
   const found: Homography[] = []; // slip millimetres → detect pixels
   const longSides: number[] = [];
-  // A real frame holds no other marker: a frame with one inside is made of two slips' markers.
-  const accept = (points: Point[], group: Blob[]) => {
-    const mean = group.reduce((a, b) => a + b.area, 0) / group.length;
-    return !pool.some(
-      (b) =>
-        !group.includes(b) && b.area >= mean / 2 && b.area <= mean * 2 && inside(b.centre, points),
-    );
-  };
   const take = (q: Quad) => {
     const h = orient(q.points, detect);
     found.push(h);
@@ -510,19 +491,22 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
     pool = pool.filter((b) => !q.blobs.includes(b) && !inside(b.centre, area));
   };
   while (found.length < MAX_SLIPS_PER_PAGE) {
-    const q = findMarkerQuad(pool, detect, { maxRatioError: PAGE_RATIO_ERROR, accept });
+    const q = findMarkerQuad(pool, detect, { maxRatioError: PAGE_RATIO_ERROR });
     if (!q) break;
     take(q);
   }
+  const quads = found.length;
   while (found.length < MAX_SLIPS_PER_PAGE) {
     const frameLong = longSides.length
       ? longSides.reduce((a, b) => a + b) / longSides.length
       : null;
-    const q = searchTriple(pool, detect, frameLong, accept);
+    const q = searchTriple(pool, detect, frameLong);
     if (!q) break;
     take(q);
   }
-  if (found.length === 0) return [image];
+  // No slip, or one slip known only from three markers (a phone photo at an angle can look like
+  // that): the page as it is, read and flagged as before.
+  if (found.length === 0 || (quads === 0 && found.length === 1)) return [image];
 
   const { data, info } = await sharp(image)
     .rotate()
@@ -591,7 +575,22 @@ export async function splitSlips(image: Buffer): Promise<Buffer[]> {
     }
   if (dark / pxPerMm ** 2 > MIN_REMAINDER_INK_MM2) {
     const rest = Buffer.from(data);
-    for (const mask of masks.map((m) => m.map(toSrc))) {
+    // Marker-like marks left over are whited out too, so no marker frame can be found here and
+    // this image is always flagged and checked by a person, never read as a clean slip.
+    const side = (MARKER_MM.size * pxPerMm) ** 2;
+    const leftovers = pool
+      .filter((b) => b.area >= 0.15 * side)
+      .map((b) => {
+        const c = toSrc(b.centre);
+        const r = 0.6 * Math.sqrt(b.area) * scale + 2;
+        return [
+          { x: c.x - r, y: c.y - r },
+          { x: c.x + r, y: c.y - r },
+          { x: c.x + r, y: c.y + r },
+          { x: c.x - r, y: c.y + r },
+        ];
+      });
+    for (const mask of [...masks.map((m) => m.map(toSrc)), ...leftovers]) {
       const { left, top, right, bottom } = bounds(mask);
       for (let y = top; y < bottom; y++)
         for (let x = left; x < right; x++)
