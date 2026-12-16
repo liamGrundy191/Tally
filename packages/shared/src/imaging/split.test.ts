@@ -217,6 +217,33 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND'], ['MARKERS_NOT_FOUND']]);
   });
 
+  it('sends to a person a page of slips photographed at an angle, kept whole', async () => {
+    // Too far off the printed proportions to be cut up, yet reading would find one slip in it
+    // and miss the rest.
+    const slips = [await written(slip), await written(slip), await written(slip)];
+    for (const stretch of [1.1, 1.2]) {
+      const flat = await page(slips);
+      const scan = await sharp(flat)
+        .resize(Math.round(A4.width * stretch), A4.height, { fit: 'fill' })
+        .png()
+        .toBuffer();
+      const split = await splitSlips(scan);
+      expect(split.images, `stretch ${stretch}`).toEqual([scan]);
+      expect(split.check, `stretch ${stretch}`).toBe(true);
+    }
+  });
+
+  it('keeps one slip photographed at an angle as before, not for a person to check', async () => {
+    const flat = await page([await written(slip)]);
+    const scan = await sharp(flat)
+      .resize(Math.round(A4.width * 1.15), A4.height, { fit: 'fill' })
+      .png()
+      .toBuffer();
+    const split = await splitSlips(scan);
+    expect(split.check).toBe(false);
+    expect(await flagsOf(split)).toEqual([[]]);
+  });
+
   it('keeps a page with no slip on it exactly as scanned', async () => {
     const blank = await sharp({ create: { ...A4, channels: 3, background: '#ffffff' } })
       .jpeg()

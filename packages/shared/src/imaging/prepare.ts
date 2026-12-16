@@ -455,6 +455,29 @@ const outline = (slipToImg: Homography, marginMm: number): Point[] =>
     { x: -marginMm, y: SLIP_MM.height + marginMm },
   ].map((p) => apply(slipToImg, p));
 
+/** A marker frame's long side, in pixels (points in order round the frame). */
+function longSide(points: Point[]): number {
+  const s = [0, 1, 2, 3].map((n) => distance(points[n]!, points[(n + 1) % 4]!));
+  return Math.max(s[0]! + s[2]!, s[1]! + s[3]!) / 2;
+}
+
+/**
+ * Dark area (mm²) on the page outside the given slips and their remainder margin, leaving out a
+ * band along the page edges where the scanner draws lines.
+ */
+function inkOutside(detect: Grey, slips: Homography[], frameLong: number): number {
+  const pxPerMm = frameLong / FRAME_MM.width;
+  const masks = slips.map((h) => outline(h, REMAINDER_MARGIN_MM));
+  const border = Math.round(PAGE_BORDER_MM * pxPerMm);
+  let dark = 0;
+  for (let y = border; y < detect.height - border; y++)
+    for (let x = border; x < detect.width - border; x++) {
+      if (detect.data[y * detect.width + x]! >= 80) continue;
+      if (!masks.some((m) => inside({ x: x + 0.5, y: y + 0.5 }, m))) dark++;
+    }
+  return dark / pxPerMm ** 2;
+}
+
 /** Inside a convex polygon whose points go round in one direction. */
 function inside(p: Point, poly: Point[]): boolean {
   let sign = 0;
@@ -499,8 +522,7 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
   const take = (q: Quad) => {
     const h = orient(q.points, detect);
     found.push(h);
-    const s = [0, 1, 2, 3].map((n) => distance(q.points[n]!, q.points[(n + 1) % 4]!));
-    longSides.push(Math.max(s[0]! + s[2]!, s[1]! + s[3]!) / 2);
+    longSides.push(longSide(q.points));
     // Marks inside a slip found (its markers, a scribbled-out box) take no further part.
     const area = outline(h, SLIP_MARGIN_MM);
     pool = pool.filter((b) => !q.blobs.includes(b) && !inside(b.centre, area));
@@ -520,9 +542,13 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
     take(q);
   }
   // No slip, or one slip known only from three markers (a phone photo at an angle can look like
-  // that): the page as it is, read and flagged as before.
+  // that): the page as it is, as before. Reading finds one slip in it with wider limits; if ink
+  // is left outside that slip (several slips photographed at an angle), a person checks it.
   if (found.length === 0 || (quads === 0 && found.length === 1)) {
-    return { images: [image], check: false };
+    const one = findMarkerQuad(darkBlobs(detect), detect);
+    if (!one) return { images: [image], check: false }; // read unstraightened and flagged anyway
+    const ink = inkOutside(detect, [orient(one.points, detect)], longSide(one.points));
+    return { images: [image], check: ink > MIN_REMAINDER_INK_MM2 };
   }
 
   const { data, info } = await sharp(image)
@@ -583,14 +609,8 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
 
   // What is left once the slips found are whited out: ink there is something not yet read.
   const masks = slips.map((h) => outline(h, REMAINDER_MARGIN_MM));
-  let dark = 0;
-  const border = Math.round(PAGE_BORDER_MM * pxPerMm);
-  for (let y = border; y < detect.height - border; y++)
-    for (let x = border; x < detect.width - border; x++) {
-      if (detect.data[y * detect.width + x]! >= 80) continue;
-      if (!masks.some((m) => inside({ x: x + 0.5, y: y + 0.5 }, m))) dark++;
-    }
-  if (dark / pxPerMm ** 2 > MIN_REMAINDER_INK_MM2) {
+  const frameLong = longSides.reduce((a, b) => a + b) / longSides.length;
+  if (inkOutside(detect, slips, frameLong) > MIN_REMAINDER_INK_MM2) {
     const rest = Buffer.from(data);
     for (const mask of masks.map((m) => m.map(toSrc))) {
       const { left, top, right, bottom } = bounds(mask);
