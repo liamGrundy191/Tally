@@ -213,7 +213,7 @@ The system never chooses for the user.
 
 ### 5.4 The lists that help reading
 
-There is one workplace list and one names list (D25, D28), shared by all months (D42): a ticket is read before its month is known. The user pastes them once, one entry per line (`Hebrew = English`, or two columns copied from Excel, give one entry's two spellings), and can replace either list at any time. Every confirmed name is added to the names list (with its Hebrew spelling as `Hebrew = English` when the ticket was in Hebrew), so the list keeps up with new workers. The lists are deleted when no month is open, so nothing is kept once every month is closed. The lists only help reading and suggest spellings; they never put a worker or a workplace in the Excel. Rows and sheets come only from that month's tickets.
+There is one workplace list and one names list (D25, D28), shared by all months (D42): a ticket is read before its month is known. The user pastes them once, one entry per line (`Hebrew = English`, or two columns copied from Excel, give one entry's two spellings; a workplace may have any number, D72), and can replace either list at any time. Every confirmed name is added to the names list (with its Hebrew spelling as `Hebrew = English` when the ticket was in Hebrew), so the list keeps up with new workers. The lists are deleted when no month is open, so nothing is kept once every month is closed. The lists only help reading and suggest spellings; they never put a worker or a workplace in the Excel. Rows and sheets come only from that month's tickets.
 
 ---
 

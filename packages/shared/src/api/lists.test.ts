@@ -33,6 +33,12 @@ describe('parseList', () => {
     ]);
   });
 
+  it('keeps any number of spellings, even unlike ones, as one place named by the first Hebrew (D72)', () => {
+    expect(entries('workplace', 'Golan Farm = משק ברזלי = חוות גולן = Hadar Packing')).toEqual([
+      { name: 'משק ברזלי', spellings: ['Golan Farm', 'חוות גולן', 'Hadar Packing'] },
+    ]);
+  });
+
   it('names a worker by the English spelling, as in the Excel (5.2)', () => {
     expect(entries('name', 'דנה = Dana\nYossi = יוסי')).toEqual([
       { name: 'Dana', spellings: ['דנה'] },

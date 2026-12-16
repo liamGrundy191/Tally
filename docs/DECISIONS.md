@@ -726,3 +726,9 @@ Four read-only reviewers (money path, code, plan and screens, the home install) 
 - **Morning hours** take whole hours (37, 37.0, 37.00), .5, .25, .50, .75 or 37:30, like other tickets' hours (D68); any other decimal is refused ("7.30" may mean 7:30).
 - **Update Tally** saves a copy of the database before it changes it, and deletes the copy once the update has worked; a failed update leaves it in `home\` for Liam. Kept no longer, so nothing of a closed month outlives it (6.4).
 - Smaller: removing morning hours asks first; after uploading other tickets, "Type them in now"; an empty month queue says to download the files next; shared helpers instead of copies (the month lock wait, list locks, a worker's row key, dates in the web app).
+
+## D72 · One workplace, several names (Liam, client request)
+
+Some places go by several names, sometimes completely different ones. No new feature was needed: a workplace list line already takes any number of spellings, `משק ברזלי = Golan Farm = Hadar Packing`, and all of them are one place, named on its Excel sheet by the first Hebrew spelling on the line (D36). The Spelling lists page now says so, with that example, and says to start the line with the Hebrew name wanted on the sheet.
+
+- **Fixed while checking:** the reading checks compared spellings, not places. A ticket that fitted two spellings of the same place (common once "Same place" answers add spellings, D45) was asked about as if it could be two places, and two readings that chose different spellings of one place counted as a disagreement. The checks now know which place each spelling belongs to; a look-alike of a _different_ place is still asked. The list the model sees is unchanged, so the reading instructions and saved readings (D65) are too.
