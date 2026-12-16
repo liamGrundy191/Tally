@@ -10,8 +10,9 @@ import { routes } from './routes.tsx';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Answer = { status: number; body?: unknown; headers?: Record<string, string> } | 'offline';
-/** A fixed answer, or one made from the request body (e.g. a new key for each sign). */
-export type Reply = Answer | ((body: unknown) => Answer);
+/** A fixed answer, or one made from the request body (e.g. a new key for each sign), or one
+ * the test gives later (a promise). */
+export type Reply = Answer | ((body: unknown) => Answer | Promise<Answer>);
 export const ADMIN = { id: 'u1', email: 'admin@example.com', role: 'admin' };
 export const REVIEWER = { id: 'u2', email: 'reviewer@example.com', role: 'reviewer' };
 
@@ -37,7 +38,7 @@ export function useFakeApi() {
           status: 404,
           body: { message: 'Not found' },
         };
-        const answer = typeof reply === 'function' ? reply(body) : reply;
+        const answer = typeof reply === 'function' ? await reply(body) : reply;
         if (answer === 'offline') throw new TypeError('Failed to fetch');
         const text = answer.body === undefined ? null : JSON.stringify(answer.body);
         return new Response(text, { status: answer.status, headers: answer.headers });

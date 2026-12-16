@@ -41,7 +41,7 @@ test('reviews the three fixture tickets and answers a workplace question, keyboa
   await page.keyboard.press('Tab');
   await page.keyboard.type(USER.password);
   await page.keyboard.press('Enter');
-  // Home: the months; a month's own tickets are checked from inside the month (D63).
+  // The main page says what waits, with the way to it; a month's tickets are checked inside it (T5.2).
   await expect(page.getByRole('link', { name: `Open ${MONTH}` })).toBeVisible();
   await tabTo(page, `Open ${MONTH}`);
   await page.keyboard.press('Enter');
@@ -76,10 +76,10 @@ test('reviews the three fixture tickets and answers a workplace question, keyboa
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
 
-  // 3. Not read at all, so in no month yet: from Home's "Add the date". Typed in, the same worker
+  // 3. Not read at all, so in no month yet: from the months page's "Add the date". Typed in, the same worker
   // and day as the first, the place spelt apart.
   await expect(page.getByText('Nothing left to check.')).toBeVisible();
-  await tabTo(page, 'Home');
+  await tabTo(page, 'Months');
   await page.keyboard.press('Enter');
   // Tabbing starts once the note has loaded, as a person waits for the page.
   await expect(page.getByRole('note')).toBeVisible();
@@ -98,7 +98,7 @@ test('reviews the three fixture tickets and answers a workplace question, keyboa
   console.log(`Three tickets reviewed in ${Date.now() - started} ms after the first loaded.`);
 
   // A place like the first ticket's: both wait for a person to say whether it is the same place.
-  await tabTo(page, 'Back to Home');
+  await tabTo(page, 'Back to the months');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('link', { name: `Open ${MONTH}` })).toBeVisible();
   await tabTo(page, `Open ${MONTH}`);

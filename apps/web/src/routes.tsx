@@ -15,7 +15,7 @@ import { AcceptInvite } from './pages/AcceptInvite.tsx';
 import { Admin } from './pages/Admin.tsx';
 import { ListsPage } from './pages/Lists.tsx';
 import { Login } from './pages/Login.tsx';
-import { Home, Month } from './pages/Months.tsx';
+import { Month, Months } from './pages/Months.tsx';
 import { Upload } from './pages/Upload.tsx';
 import { Workplaces } from './pages/Workplaces.tsx';
 import { ReviewLayout, ReviewNext, ReviewTicket } from './review/Review.tsx';
@@ -47,10 +47,11 @@ function Layout() {
   const checking = pathname.startsWith('/review') || /^\/months\/[^/]+\/check/.test(pathname);
   // The login page logs out, so a page that asks before leaving (uploads running) can stop it.
   const logOut = () => navigate('/login', { state: { logOut: true } });
-  // Design pass (T5.1, D63): one page per purpose. Workplaces opens from a month when there are
-  // questions; the logins page from the account menu.
+  // One page per purpose (D63); adding tickets is the main page, the months have their own (T5.2).
+  // Workplaces opens from a month when there are questions; the logins page from the account menu.
   const links = [
-    ['/', 'Home'],
+    ['/', 'Add tickets'],
+    ['/months', 'Months'],
     ['/lists', 'Spelling lists'],
   ];
   return (
@@ -135,8 +136,9 @@ export const routes: RouteObject[] = [
           {
             element: <Layout />,
             children: [
-              { path: '/', element: <Home /> },
-              { path: '/upload', element: <Upload /> },
+              { path: '/', element: <Upload /> },
+              { path: '/months', element: <Months /> },
+              { path: '/upload', element: <Navigate to="/" replace /> }, // old links (T5.2)
               { path: '/months/:id', element: <Month /> },
               // Tickets with no date yet; a month's own tickets are checked under the month (D63).
               {

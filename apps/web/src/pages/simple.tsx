@@ -40,8 +40,8 @@ export function TicketTemplate() {
 export function NotFound() {
   return (
     <Page title="That page does not exist.">
-      <Button component={Link} to="/">
-        Back to this month
+      <Button component={Link} to="/months">
+        Back to the months
       </Button>
     </Page>
   );

@@ -59,43 +59,77 @@ beforeEach(() => {
   replies['GET /api/lists/name'] = { status: 200, body: [] };
 });
 
-describe('Home', () => {
-  it('shows the current and previous month, tickets with no date, and the upload panel', async () => {
+const noDate = (review: number, manual: number) => {
+  replies['GET /api/tickets?month=none&status=needs_review'] = {
+    status: 200,
+    body: { total: review, tickets: [] },
+  };
+  replies['GET /api/tickets?month=none&status=needs_manual_entry'] = {
+    status: 200,
+    body: { total: manual, tickets: [] },
+  };
+};
+
+describe('the months page', () => {
+  it('shows the current and previous month and tickets with no date', async () => {
     replies['GET /api/months'] = { status: 200, body: [SEPTEMBER, NOVEMBER, OCTOBER] };
-    replies['GET /api/tickets?month=none&status=needs_review'] = {
-      status: 200,
-      body: { total: 3, tickets: [] },
-    };
-    replies['GET /api/tickets?month=none&status=needs_manual_entry'] = {
-      status: 200,
-      body: { total: 1, tickets: [] },
-    };
-    await open('/');
+    noDate(3, 1);
+    await open('/months');
     const cards = [...container.querySelectorAll('h2')].map((h) => h.textContent);
-    expect(cards).toEqual(['November 2026', 'October 2026', 'Upload scans']);
+    expect(cards).toEqual(['November 2026', 'October 2026']);
     expect(text()).toContain('Current month');
     expect(text()).toContain('12 tickets to check before the Excel is complete.');
     expect(text()).not.toContain('September');
     expect(button('Open November 2026')?.getAttribute('href')).toBe('/months/m-nov');
     expect(text()).toContain('4 tickets have no readable date yet');
     expect(button('Add the dates')?.getAttribute('href')).toBe('/review?month=none');
-    expect(text()).toContain('Each ticket goes to the month written on it.');
+    expect(text()).not.toContain('Choose files');
     expect(button('Print tickets')?.getAttribute('href')).toBe('/api/templates/v1/pdf');
   });
 
   it('says so when the tickets waiting for a date cannot be counted', async () => {
     replies['GET /api/months'] = { status: 200, body: [] };
     replies['GET /api/tickets?month=none&status=needs_review'] = { status: 400 };
-    await open('/');
+    await open('/months');
     expect(text()).toContain('Something went wrong on our side. Try again.');
     expect(button('Try again')).toBeDefined();
   });
 
   it('says how to start when there is no month yet', async () => {
     replies['GET /api/months'] = { status: 200, body: [] };
+    await open('/months');
+    expect(text()).toContain('No months yet.');
+    expect(button('Add tickets')?.getAttribute('href')).toBe('/');
+  });
+});
+
+describe('the top bar and the main page (T5.2)', () => {
+  it('opens on Add tickets, with Months and Spelling lists beside it', async () => {
+    replies['GET /api/months'] = { status: 200, body: [] };
     await open('/');
-    expect(text()).toContain('No months yet. Upload the first scans on the right');
-    expect(text()).toContain('Choose files');
+    expect(container.querySelector('h1')?.textContent).toBe('Add tickets');
+    const bar = [...container.querySelectorAll('header a')].map((a) => a.textContent);
+    expect(bar).toEqual(expect.arrayContaining(['Add tickets', 'Months', 'Spelling lists']));
+    expect(bar).not.toContain('Home');
+    await click('Months');
+    expect(url()).toBe('/months');
+  });
+
+  it('says what is waiting: tickets to check per open month, and tickets with no date', async () => {
+    replies['GET /api/months'] = { status: 200, body: [SEPTEMBER, NOVEMBER, OCTOBER] };
+    noDate(3, 1);
+    await open('/');
+    expect(text()).toContain('November 2026: 12 tickets to check');
+    expect(button('Open November 2026')?.getAttribute('href')).toBe('/months/m-nov');
+    expect(text()).not.toContain('October 2026'); // nothing to check there
+    expect(text()).toContain('4 tickets have no readable date yet');
+  });
+
+  it('sends the old upload address to the main page', async () => {
+    replies['GET /api/months'] = { status: 200, body: [] };
+    await open('/upload');
+    expect(url()).toBe('/');
+    expect(container.querySelector('h1')?.textContent).toBe('Add tickets');
   });
 });
 
@@ -529,6 +563,7 @@ describe('the upload page', () => {
     FakeXhr.all = [];
     signed = 0;
     vi.stubGlobal('XMLHttpRequest', FakeXhr);
+    replies['GET /api/months'] = { status: 200, body: [] };
     replies['POST /api/uploads/sign'] = () => {
       signed++;
       return { status: 200, body: [{ key: `uploads/k${signed}`, url: `https://s3/k${signed}` }] };
@@ -544,6 +579,7 @@ describe('the upload page', () => {
 
   const pdf = (name: string) => new File(['%PDF-'], name, { type: 'application/pdf' });
 
+  /** Chooses files: they are only listed, nothing is sent (T5.2). */
   async function choose(...files: File[]) {
     const input = container.querySelector('input[type=file]') as HTMLInputElement;
     Object.defineProperty(input, 'files', { value: files, configurable: true });
@@ -551,24 +587,77 @@ describe('the upload page', () => {
     await settle();
   }
 
+  const sendButton = () =>
+    [...container.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Send ')) as
+      HTMLButtonElement | undefined;
+  async function send() {
+    await act(async () => sendButton()!.click());
+    await settle();
+  }
+  async function chooseAndSend(...files: File[]) {
+    await choose(...files);
+    await send();
+  }
+  const signs = () => calls.filter((c) => c.path === '/api/uploads/sign');
   const confirms = () => calls.filter((c) => c.path === '/api/uploads/complete');
+  const speed = (label: string) =>
+    [...container.querySelectorAll('input[type=radio]')].find((r) =>
+      (r as HTMLInputElement).labels?.[0]?.textContent?.startsWith(label),
+    ) as HTMLInputElement;
+  const removes = () =>
+    [...container.querySelectorAll('button')].filter((b) => b.textContent === 'Remove');
+
+  it('sends nothing when files are chosen, and lists them with their size', async () => {
+    await open('/');
+    await choose(pdf('a.pdf'), pdf('b.pdf'));
+    expect(signs()).toHaveLength(0);
+    expect(FakeXhr.all).toHaveLength(0);
+    expect(text()).toContain('Not sent yet: 2 files');
+    expect(text()).toContain('a.pdf');
+    expect(removes()).toHaveLength(2);
+    expect(sendButton()?.textContent).toBe('Send 2 files (Cheaper)');
+  });
+
+  it('takes a chosen file off the list with Remove', async () => {
+    await open('/');
+    await choose(pdf('a.pdf'), pdf('b.pdf'));
+    await act(async () => removes()[0]!.click());
+    await settle();
+    expect(text()).not.toContain('a.pdf');
+    expect(sendButton()?.textContent).toBe('Send 1 file (Cheaper)');
+    await act(async () => removes()[0]!.click());
+    await settle();
+    expect(sendButton()).toBeUndefined();
+    expect(text()).not.toContain('Not sent yet:');
+  });
+
+  it('uses the speed chosen when Send is pressed, and names it on the button', async () => {
+    await open('/');
+    expect(text()).toContain('about 10 US cents a ticket');
+    expect(text()).toContain('Faster: ready in minutes; about 30 US cents a ticket.');
+    await choose(pdf('a.pdf'));
+    await act(async () => speed('Faster').click());
+    await settle();
+    expect(sendButton()?.textContent).toBe('Send 1 file (Faster)');
+    await act(async () => speed('Other').click());
+    await settle();
+    expect(sendButton()?.textContent).toBe('Send 1 file to type in yourself');
+    await act(async () => speed('Faster').click());
+    await send();
+    await FakeXhr.all[0]!.respond(200);
+    expect(confirms()[0]!.body).toEqual({
+      speed: 'now',
+      files: [{ key: 'uploads/k1', name: 'a.pdf' }],
+    });
+  });
 
   it('uploads each file on its own, 3 at a time, and shows how far each has come', async () => {
-    await open('/upload');
-    expect(text()).toContain('about 15 cents a ticket');
-    expect(text()).toContain('Faster: ready in minutes; about 30 cents a ticket.');
-    const now = [...container.querySelectorAll('input[type=radio]')].find((r) =>
-      (r as HTMLInputElement).labels?.[0]?.textContent?.startsWith('Faster'),
-    ) as HTMLInputElement;
-    await act(async () => now.click());
-    await choose(pdf('a.pdf'), pdf('b.pdf'), pdf('c.pdf'), pdf('d.pdf'));
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'), pdf('b.pdf'), pdf('c.pdf'), pdf('d.pdf'));
     expect(FakeXhr.all).toHaveLength(3);
     expect(FakeXhr.all[0]!.url).toBe('https://s3/k1');
-    expect(calls.filter((c) => c.path === '/api/uploads/sign').map((c) => c.body)).toEqual([
-      { count: 1 },
-      { count: 1 },
-      { count: 1 },
-    ]);
+    expect(signs().map((c) => c.body)).toEqual([{ count: 1 }, { count: 1 }, { count: 1 }]);
+    expect(text()).not.toContain('Not sent yet:');
 
     await act(async () =>
       FakeXhr.all[0]!.upload.onprogress!({
@@ -577,27 +666,167 @@ describe('the upload page', () => {
         total: 4,
       } as ProgressEvent),
     );
-    expect(text()).toContain('Uploading: 25%');
+    expect(text()).toContain('Sending 25% (Cheaper)');
 
     await FakeXhr.all[0]!.respond(200);
     expect(confirms()[0]!.body).toEqual({
-      speed: 'now',
+      speed: 'batch',
       files: [{ key: 'uploads/k1', name: 'a.pdf' }],
     });
-    expect(text()).toContain('Uploaded: 4 pages, about $1.20');
+    // A page holds up to 4 slips (D32, D71): the tickets are known only once the pages are split.
+    expect(text()).toContain('Sent (Cheaper): 4 pages, up to 16 tickets. Tally is reading it.');
     expect(FakeXhr.all).toHaveLength(4); // the fourth file starts when one finishes
 
     for (const x of FakeXhr.all.slice(1)) await x.respond(200);
     expect(confirms()).toHaveLength(4);
-    expect(text()).toContain('16 tickets, about $4.80');
+    expect(text()).toContain('4 files sent: 16 pages, up to 64 tickets.');
+    expect(text()).not.toContain('$');
+  });
+
+  it('keeps files chosen while others are sending until Send is pressed again', async () => {
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'));
+    await act(async () => speed('Faster').click()); // the speed stays free for the next files
+    await settle();
+    await choose(pdf('b.pdf'));
+    expect(signs()).toHaveLength(1);
+    expect(text()).toContain('Sending 0% (Cheaper)'); // the running file keeps its speed
+    await send();
+    expect(signs()).toHaveLength(2);
+    await FakeXhr.all[1]!.respond(200);
+    expect(confirms()[0]!.body).toMatchObject({ speed: 'now' });
+  });
+
+  it('stops sending: files not yet sent go back to the list, nothing of them is confirmed', async () => {
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'), pdf('b.pdf'), pdf('c.pdf'), pdf('d.pdf'));
+    await FakeXhr.all[0]!.respond(200); // a.pdf is sent; d.pdf starts
+    expect(confirms()).toHaveLength(1);
+    await click('Stop sending');
+    expect(FakeXhr.all.slice(1).every((x) => x.aborted)).toBe(true);
+    expect(confirms()).toHaveLength(1);
+    expect(text()).toContain('Not sent yet: 3 files');
+    expect(text()).not.toContain('did not arrive');
+    expect(text()).toContain('Sent (Cheaper): 4 pages');
+    expect(button('Stop sending')).toBeUndefined();
+
+    await send(); // they can be sent again, each on a new link
+    expect(signs()).toHaveLength(7);
+    for (const x of FakeXhr.all.slice(4)) await x.respond(200);
+    expect(confirms()).toHaveLength(4);
+  });
+
+  it('stops a file while its upload link is still being asked for', async () => {
+    let answer!: () => void;
+    replies['POST /api/uploads/sign'] = () =>
+      new Promise((resolve) => {
+        answer = () =>
+          resolve({ status: 200, body: [{ key: 'uploads/k1', url: 'https://s3/k1' }] });
+      });
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'));
+    await click('Stop sending');
+    await act(async () => answer());
+    await settle();
+    expect(FakeXhr.all).toHaveLength(0);
+    expect(confirms()).toHaveLength(0);
+    expect(text()).toContain('Not sent yet: 1 file');
+  });
+
+  it('cannot stop a file the server is already checking', async () => {
+    let answer!: () => void;
+    replies['POST /api/uploads/complete'] = () =>
+      new Promise((resolve) => {
+        answer = () =>
+          resolve({
+            status: 200,
+            body: [{ key: 'uploads/k1', status: 'queued', uploadId: 'u', pages: 2 }],
+          });
+      });
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'));
+    await FakeXhr.all[0]!.respond(200);
+    expect(text()).toContain('Receiving the file');
+    expect(button('Stop sending')).toBeUndefined();
+    await act(async () => answer());
+    await settle();
+    expect(text()).toContain('Sent (Cheaper): 2 pages, up to 8 tickets.');
+  });
+
+  it('never confirms a stopped file; sent again, the server’s duplicate answer is shown', async () => {
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'));
+    await click('Stop sending');
+    expect(FakeXhr.all[0]!.aborted).toBe(true);
+    expect(confirms()).toHaveLength(0);
+    // Had the stopped file arrived anyway, the server knows it by its content (uploads.service).
+    replies['POST /api/uploads/complete'] = (body) => {
+      const { files } = body as { files: { key: string }[] };
+      return {
+        status: 200,
+        body: [
+          { key: files[0]!.key, status: 'duplicate', message: 'This file was already uploaded.' },
+        ],
+      };
+    };
+    await send();
+    await FakeXhr.all[1]!.respond(200);
+    expect(confirms().map((c) => c.body)).toEqual([
+      { speed: 'batch', files: [{ key: 'uploads/k2', name: 'a.pdf' }] },
+    ]);
+    expect(text()).toContain('Not sent again. This file was already uploaded.');
+  });
+
+  it('stops a file waiting to be retried: sent again, it is only confirmed, at the new speed', async () => {
+    await open('/');
+    replies['POST /api/uploads/complete'] = { status: 500 };
+    await chooseAndSend(pdf('a.pdf'), pdf('b.pdf'), pdf('c.pdf'), pdf('d.pdf'));
+    await FakeXhr.all[0]!.respond(200); // a.pdf arrived but its confirm failed; d.pdf starts
+    replies['POST /api/uploads/complete'] = (body) => {
+      const { files } = body as { files: { key: string }[] };
+      return {
+        status: 200,
+        body: [{ key: files[0]!.key, status: 'queued', uploadId: 'u', pages: 1 }],
+      };
+    };
+    await click('Retry'); // three are sending: a.pdf waits its turn
+    expect(text()).toContain('a.pdf — Waiting (Cheaper)');
+    await click('Stop sending');
+    expect(confirms()).toHaveLength(1);
+    await act(async () => speed('Faster').click());
+    await send();
+    const xhrs = FakeXhr.all.length;
+    const a = confirms().find((c) => c !== confirms()[0] && JSON.stringify(c.body).includes('k1'));
+    expect(a?.body).toEqual({ speed: 'now', files: [{ key: 'uploads/k1', name: 'a.pdf' }] });
+    expect(FakeXhr.all.length).toBe(xhrs); // no new upload for a.pdf
+  });
+
+  it('lists a file chosen twice before sending only once', async () => {
+    await open('/');
+    const a = pdf('a.pdf');
+    await choose(a);
+    await choose(a, pdf('b.pdf'));
+    expect(text()).toContain('Not sent yet: 2 files');
+  });
+
+  it('points to both places when some files are read and some typed in', async () => {
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'));
+    await FakeXhr.all[0]!.respond(200);
+    await act(async () => speed('Other').click());
+    await chooseAndSend(pdf('b.pdf'));
+    await FakeXhr.all[1]!.respond(200);
+    expect(text()).toContain('the other tickets wait for you to type them in');
+    expect(button('Type them in now')?.getAttribute('href')).toBe('/review');
+    expect(button('See your months')?.getAttribute('href')).toBe('/months');
   });
 
   it('lets a failed file be tried again, from the step that failed', async () => {
-    await open('/upload');
-    await choose(pdf('a.pdf'), pdf('b.pdf'));
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'), pdf('b.pdf'));
     await FakeXhr.all[0]!.fail();
     expect(text()).toContain(
-      'Failed. The file did not upload. Check your connection and try again.',
+      'Not sent. The file did not arrive. Check your internet connection and press Retry.',
     );
 
     replies['POST /api/uploads/complete'] = { status: 500 };
@@ -633,9 +862,9 @@ describe('the upload page', () => {
   });
 
   it('uploads the file again when a retried confirm finds it never arrived', async () => {
-    await open('/upload');
+    await open('/');
     replies['POST /api/uploads/complete'] = { status: 500 };
-    await choose(pdf('a.pdf'));
+    await chooseAndSend(pdf('a.pdf'));
     await FakeXhr.all[0]!.respond(200);
     replies['POST /api/uploads/complete'] = (body) => {
       const { files } = body as { files: { key: string }[] };
@@ -649,11 +878,11 @@ describe('the upload page', () => {
     await click('Retry');
     expect(FakeXhr.all).toHaveLength(2);
     await FakeXhr.all[1]!.respond(200);
-    expect(text()).toContain('Uploaded: 1 page');
+    expect(text()).toContain('Sent (Cheaper): 1 page, up to 4 tickets.');
   });
 
   it('shows duplicates and refused files with the server message and no Retry', async () => {
-    await open('/upload');
+    await open('/');
     const big = pdf('huge.pdf');
     Object.defineProperty(big, 'size', { value: MAX_UPLOAD_BYTES + 1 });
     replies['POST /api/uploads/complete'] = (body) => {
@@ -672,7 +901,9 @@ describe('the upload page', () => {
           };
     };
     await choose(big, pdf('again.pdf'), new File(['x'], 'notes.txt'));
-    expect(text()).toContain(TOO_LARGE);
+    expect(text()).toContain(TOO_LARGE); // refused at once, before Send
+    expect(sendButton()?.textContent).toBe('Send 2 files (Cheaper)');
+    await send();
     expect(FakeXhr.all).toHaveLength(2); // the big file is never sent
     await FakeXhr.all[0]!.respond(200);
     await FakeXhr.all[1]!.respond(200);
@@ -682,10 +913,10 @@ describe('the upload page', () => {
   });
 
   it('logs out when the session ended during an upload', async () => {
-    await open('/upload');
+    await open('/');
     replies['POST /api/uploads/sign'] = { status: 401, body: { message: 'Please log in.' } };
-    await choose(pdf('a.pdf'));
-    expect(url()).toBe('/login?next=%2Fupload&expired=1');
+    await chooseAndSend(pdf('a.pdf'));
+    expect(url()).toBe('/login?next=%2F&expired=1');
   });
 
   const anywhere = (label: string) =>
@@ -693,18 +924,18 @@ describe('the upload page', () => {
       HTMLElement | undefined;
 
   it('fails a file that storage refuses, and offers Retry', async () => {
-    await open('/upload');
-    await choose(pdf('a.pdf'));
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'));
     await FakeXhr.all[0]!.respond(403);
-    expect(text()).toContain('Failed. The file did not upload.');
+    expect(text()).toContain('Not sent. The file did not arrive.');
     expect(button('Retry')).toBeDefined();
     expect(confirms()).toHaveLength(0);
   });
 
   it('stops an upload with no progress for a minute, and offers Retry', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
-    await open('/upload');
-    await choose(pdf('a.pdf'));
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'));
     await act(async () => vi.advanceTimersByTime(60_000));
     await settle();
     expect(FakeXhr.all[0]!.aborted).toBe(true);
@@ -712,9 +943,9 @@ describe('the upload page', () => {
   });
 
   it('refuses a file that never arrives even when sent again', async () => {
-    await open('/upload');
+    await open('/');
     replies['POST /api/uploads/complete'] = { status: 500 };
-    await choose(pdf('a.pdf'));
+    await chooseAndSend(pdf('a.pdf'));
     await FakeXhr.all[0]!.respond(200);
     replies['POST /api/uploads/complete'] = (body) => {
       const { files } = body as { files: { key: string }[] };
@@ -730,43 +961,58 @@ describe('the upload page', () => {
     expect(button('Retry')).toBeUndefined();
   });
 
-  it('keeps the speed while files upload', async () => {
-    await open('/upload');
-    const radios = () => [...container.querySelectorAll('input[type=radio]')] as HTMLInputElement[];
-    expect(radios().some((r) => r.disabled)).toBe(false);
-    await choose(pdf('a.pdf'));
-    expect(radios().every((r) => r.disabled)).toBe(true);
-    await FakeXhr.all[0]!.respond(200);
-    expect(radios().some((r) => r.disabled)).toBe(false);
-  });
-
   it('asks before leaving while files upload, and stops them on leaving', async () => {
-    replies['GET /api/months'] = { status: 200, body: [] };
-    await open('/upload');
-    await choose(pdf('a.pdf'));
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'));
     await pick(REVIEWER.email, 'Log out');
-    expect(document.body.textContent).toContain('Files are still uploading.');
+    expect(document.body.textContent).toContain('Files are still sending.');
     await act(async () => anywhere('Stay')!.click());
     await settle();
-    expect(url()).toBe('/upload');
+    expect(url()).toBe('/');
     expect(calls.some((c) => c.path === '/api/auth/logout')).toBe(false);
 
-    await click('Home');
-    await act(async () => anywhere('Leave')!.click());
+    await click('Months');
+    await act(async () => anywhere('Leave anyway')!.click());
     await settle();
-    expect(url()).toBe('/');
+    expect(url()).toBe('/months');
     expect(FakeXhr.all[0]!.aborted).toBe(true);
     expect(confirms()).toHaveLength(0);
   });
 
-  it('leaves by itself when the files finish while it asks', async () => {
-    replies['GET /api/months'] = { status: 200, body: [] };
-    await open('/upload');
-    await choose(pdf('a.pdf'));
-    await click('Home');
-    expect(document.body.textContent).toContain('Files are still uploading.');
-    await FakeXhr.all[0]!.respond(200);
+  it('asks before leaving with files chosen but not sent', async () => {
+    await open('/');
+    await choose(pdf('a.pdf'), pdf('b.pdf'));
+    await click('Months');
+    expect(document.body.textContent).toContain('2 files were chosen but not sent.');
+    await act(async () => anywhere('Stay')!.click());
+    await settle();
     expect(url()).toBe('/');
+    await click('Months');
+    await act(async () => anywhere('Leave anyway')!.click());
+    await settle();
+    expect(url()).toBe('/months');
+    expect(signs()).toHaveLength(0);
+  });
+
+  it('leaves by itself when the files finish while it asks', async () => {
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'));
+    await click('Months');
+    expect(document.body.textContent).toContain('Files are still sending.');
+    await FakeXhr.all[0]!.respond(200);
+    expect(url()).toBe('/months');
+  });
+
+  it('does not leave by itself when a file fails while it asks, and warns about it', async () => {
+    await open('/');
+    await chooseAndSend(pdf('a.pdf'));
+    await click('Months');
+    await FakeXhr.all[0]!.fail();
+    expect(url()).toBe('/');
+    expect(document.body.textContent).toContain('1 file was not sent: it did not arrive.');
+    await act(async () => anywhere('Stay')!.click());
+    await settle();
+    expect(button('Retry')).toBeDefined();
   });
 });
 
@@ -933,15 +1179,15 @@ describe('closing a month', () => {
     };
     const WARNING = 'November 2026 will be deleted automatically on 29/01/27';
 
-    it('shows from day 50 after the month, on Home and on the month page', async () => {
-      await at('2027-01-19T08:00:00Z', '/');
+    it('shows from day 50 after the month, on the months page and on the month page', async () => {
+      await at('2027-01-19T08:00:00Z', '/months');
       expect(text()).toContain(WARNING);
       await at('2027-01-19T08:00:00Z', '/months/m-nov');
       expect(text()).toContain(WARNING);
     });
 
     it('does not show the day before', async () => {
-      await at('2027-01-18T08:00:00Z', '/');
+      await at('2027-01-18T08:00:00Z', '/months');
       expect(text()).not.toContain('deleted automatically');
     });
   });
