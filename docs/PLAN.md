@@ -340,7 +340,7 @@ REST + JSON under `/api`. Every route except login and invite acceptance require
 | Screen                | Content                                                                                                                                                                                                                                                                                                                                                                                                      |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Login / Accept invite | Email and password                                                                                                                                                                                                                                                                                                                                                                                           |
-| Home                  | Open months with counts ("November: 640 tickets, 12 need review"); tickets waiting for a date; **Upload** and **Review next** buttons. Changed by D63: this month and the last, with Upload on the page                                                                                                                                                                                                      |
+| Home                  | Open months with counts ("November: 640 tickets, 12 need review"); tickets waiting for a date; **Upload** and **Review next** buttons. Changed by D75: Add tickets is Home; the months have their own page                                                                                                                                                                                                   |
 | Month                 | Counts; **Review next**; **Download Excel** and **Workplace PDFs**; the tickets by workplace and row, with search and **Remove**; the lists; **Close month**                                                                                                                                                                                                                                                 |
 | Upload                | Drag and drop many files (PDF, JPEG, PNG). Per-file state: uploading, uploaded, failed with Retry. Before reading starts, the user picks **Speed** (Now / Batch) and **Reading quality** (Standard / Best) and sees the estimated price for this upload (D26). Batch is the default; there is no reading-quality choice (D43). Shown as Cheaper / Faster, plus Other tickets, typed in and never read (D68). |
 | Review                | Described below                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -540,6 +540,15 @@ Phase 3 gate: Excel totals for the Phase 0 set match `truth.csv` exactly. This i
 **T4.5 Pilot** One real month in parallel with the manual count, on that laptop.
 
 Phase 4 gate: the pilot output matches the manual count, or every difference is explained, and human time is clearly lower than today. Measure both.
+
+### Phase 5 — Rounds after real use
+
+**T5.1 Design pass** The official-form look, one page per purpose (D63).
+
+**T5.2 Upload page first** (D75)
+Adding tickets is the main page and the months get their own; chosen files are sent only on Send, which names the speed; Stop sending while files upload.
+Done when: tests show that choosing sends nothing, that Stop never lets a stopped file be confirmed or marked failed, and that leaving with unsent files asks first.
+Liam checks: on the laptop, choose files, change the speed, remove one, send; press Stop sending mid-upload and send again; the father finds Months and Add tickets without help.
 
 ---
 

@@ -371,3 +371,10 @@ Until now, results were judged by eye on four tickets. Liam was wary of this ste
 - **Checking found a real flaw nearby.** Tally compared names, not places: a ticket that looked like two names of the same place was asked about as if it could be two places. Harmless (it asked more, never less) but tiresome for the person checking. Tally now knows which place each name belongs to, and still asks when a look-alike belongs to a different place.
 - **Change the checks, not what the AI sees.** The list sent to the reading model stayed exactly the same, so its instructions, its cost and its saved readings were untouched.
 - **Merged on local tests when CI was down.** Docker Hub refused GitHub's downloads for hours, so the owner chose to merge on the full local test suite, after bringing in a parallel session's work and testing the two together.
+
+### 44. The first client session changes the main page
+
+- **Watching a real session found what no test would.** Choosing files sent them at once, while the owner and the client were still choosing the reading speed. Now files are only listed when chosen, and one button sends them and names the speed.
+- **The order of the work decides the layout.** Uploading is done most and comes first, so it became the main page; the months got a page of their own, and the main page says what is waiting.
+- **A Stop button that cannot lie.** Stopping an upload in a browser can race with the request already on its way. Each send carries a number that Stop clears and every step checks, so a stopped file is never sent on and never shown as failed; if one slipped through anyway, the server's duplicate check means it is never read twice.
+- **A critic corrected the lead developer.** The plan dropped a "cancel after sending" button because reading starts within seconds. The critic showed that with more than four files a Cheaper upload can wait an hour. The owner still left it out, but on the true reason: the confirm step prevents most mistakes, and a cancel would need new server work.
