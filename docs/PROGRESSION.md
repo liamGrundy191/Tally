@@ -372,6 +372,12 @@ Until now, results were judged by eye on four tickets. Liam was wary of this ste
 - **Change the checks, not what the AI sees.** The list sent to the reading model stayed exactly the same, so its instructions, its cost and its saved readings were untouched.
 - **Merged on local tests when CI was down.** Docker Hub refused GitHub's downloads for hours, so the owner chose to merge on the full local test suite, after bringing in a parallel session's work and testing the two together.
 
+### 43. When the automated checks broke for a reason outside the project
+
+- **Prove where the fault is before changing anything.** Every check run failed before any code ran, with a Docker Hub login error, although the project never logs in to Docker Hub. A one-off diagnostic run showed GitHub's machines come with a saved Docker Hub login that Docker Hub had started to reject; the same download worked without it, and from Google's copy of the same image. Someone had reported it to GitHub minutes earlier.
+- **Work around it rather than wait.** The owner chose a small change to the check setup only (the database image from Google's copy, the broken login removed first), because failing checks hide real failures and two changes had already been merged on local tests alone. The app itself did not change.
+- **A green check is the test of a check fix.** The first run exposed a test that found the database by its image name; the next exposed new security advisories in libraries pulled in by others, which the outage had been hiding. The two serious ones were forced to patched versions, the export tests confirmed nothing broke, and the minor ones were left for their libraries' own updates.
+
 ### 44. The first client session changes the main page
 
 - **Watching a real session found what no test would.** Choosing files sent them at once, while the owner and the client were still choosing the reading speed. Now files are only listed when chosen, and one button sends them and names the speed.
