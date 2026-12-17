@@ -306,10 +306,13 @@ describe('Tally tickets and other tickets told apart (D76)', { timeout: 120_000 
     expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND']]);
   });
 
-  it('leaves a slip with only two markers to be typed in', async () => {
+  it('never reads a slip with only two markers as a clean slip: a person types it in', async () => {
     const half = await written(await withoutMarkers(['topRight', 'bottomRight']));
-    const scan = await page([half]);
-    expect(await splitSlips(scan)).toEqual({ images: [], check: false, other: scan });
+    const split = await splitSlips(await page([half]));
+    // Typed in; or, where two letters happen to stand in for the lost markers (the fonts differ
+    // between machines), read whole for a person to check, with the page also kept to type in.
+    expect(split.other).not.toBeNull();
+    expect(split.images.length === 0 || split.check).toBe(true);
   });
 
   it('leaves another kind of ticket to be typed in, even with a marker-like blot or two', async () => {
