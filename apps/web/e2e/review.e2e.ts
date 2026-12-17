@@ -54,6 +54,10 @@ test('reviews the three fixture tickets and answers a workplace question, keyboa
   await expect(end).toHaveValue('06:00');
   await expect(page.locator('#f-totalWorked')).toHaveValue('');
   await expect(page.locator('[data-box="endTime"]')).toBeVisible();
+  // The time boxes sit as on the paper: Total on the left, End in the middle, Start on the right.
+  const left = async (id: string) => (await page.locator(id).boundingBox())!.x;
+  expect(await left('#f-totalWorked')).toBeLessThan(await left('#f-endTime'));
+  expect(await left('#f-endTime')).toBeLessThan(await left('#f-startTime'));
   const started = Date.now();
   await page.keyboard.press('Enter');
   await expect(page.locator('#f-totalWorked')).toBeFocused();
