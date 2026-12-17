@@ -352,6 +352,10 @@ export function TicketForm(props: {
             display: 'grid',
             gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0, 1fr))' },
             gap: 2,
+            // Laid out as on the paper, which reads right to left: Start on the right, Total on
+            // the left. Tab still goes Start, End, Total; each box itself stays left to right.
+            direction: 'rtl',
+            '& > *': { direction: 'ltr' },
           }}
         >
           {FIELD_KEYS.slice(3).map((c) => box(c, true))}
