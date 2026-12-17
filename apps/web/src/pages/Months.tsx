@@ -95,6 +95,12 @@ function pageList(pages: number[]) {
 /** One line per upload still being read, under a heading; the finished ones as one count. */
 export function UploadsProgress() {
   const progress = useProgress();
+  const client = useQueryClient();
+  // The person added the pages again (D77): the notice goes, and the close warning with it.
+  const rescanned = useMutation({
+    mutationFn: (id: string) => api(`/api/progress/${id}/rescanned`, 'POST'),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['progress'] }),
+  });
   if (progress.error)
     return <ErrorMessage message={progress.error.message} retry={() => void progress.refetch()} />;
   const uploads = progress.data ?? [];
@@ -123,7 +129,9 @@ export function UploadsProgress() {
               ? 'getting the pages ready to read…'
               : unfinished(u)
                 ? `reading: ${read} of ${plural(all, 'ticket')} done.`
-                : 'read.';
+                : all > 0
+                  ? 'read.'
+                  : 'nothing read.';
           const failed = u.failedPages.length
             ? `${plural(u.failedPages.length, 'page')} could not be opened: scan them again.`
             : '';
@@ -137,14 +145,24 @@ export function UploadsProgress() {
                   {pageList(u.mixedPages)} not read: Tally found a Tally ticket and something else
                   on the same page, such as another ticket or a damaged Tally ticket. Scan the Tally
                   tickets again on their own, and put the other or damaged ticket on a page of its
-                  own: it will wait for you to type it in. Once the new scan is added, nothing more
-                  is needed here.
+                  own: it will wait for you to type it in.
                 </Alert>
+              )}
+              {(u.mixedPages.length > 0 || u.failedPages.length > 0) && (
+                <Button
+                  size="small"
+                  disabled={rescanned.isPending}
+                  onClick={() => rescanned.mutate(u.id)}
+                  aria-label={`I added the new scan of ${u.filename}`}
+                >
+                  I added the new scan
+                </Button>
               )}
             </ListItem>
           );
         })}
       </List>
+      {rescanned.error && <Typography color="error">{rescanned.error.message}</Typography>}
       {done > 0 && <Typography>{plural(done, 'upload')} fully read.</Typography>}
     </Box>
   );

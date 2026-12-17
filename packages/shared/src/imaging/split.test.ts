@@ -256,6 +256,7 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
       check: false,
       other: blank,
       inkMm2: null,
+      mixed: false,
     });
   });
 });
@@ -331,6 +332,7 @@ describe('Tally tickets and other tickets told apart (D76)', { timeout: 120_000 
         check: false,
         other: scan,
         inkMm2: null,
+        mixed: false,
       });
     }
   });
@@ -398,6 +400,7 @@ describe('Tally tickets and other tickets told apart (D76)', { timeout: 120_000 
     // Before D77 the contrast stretch, set by the slips' markers, hid the note: about 30 mm².
     expect(split.inkMm2).toBeGreaterThan(1000);
     expect(split.other).not.toBeNull();
+    expect(split.mixed).toBe(true);
   });
 
   it('never reads the back of a two-sided scan, where the slips show through faintly', async () => {
@@ -423,6 +426,9 @@ describe('Tally tickets and other tickets told apart (D76)', { timeout: 120_000 
     expect(split.images).toHaveLength(1);
     expect(split.check).toBe(true);
     expect(split.other).not.toBeNull();
+    // Not refused (D77): a slip known from three marks may be a time card's letters, which
+    // scanning again would never change.
+    expect(split.mixed).toBe(false);
   });
 
   it('keeps the markers of a slip photographed on a dark table, close to the edge', async () => {

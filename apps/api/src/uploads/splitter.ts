@@ -93,13 +93,14 @@ export class Splitter {
                 : await imageToJpeg(await readFile(path));
             // Another kind of ticket (D68) is never cut up or read: a person types it in from the
             // scan. Sent as such before D76; since then the page tells.
-            const { images, check, other, inkMm2 } = upload.freeForm
-              ? { images: [], check: false, other: image, inkMm2: null }
+            const split = upload.freeForm
+              ? { images: [], check: false, other: image, inkMm2: null, mixed: false }
               : await splitSlips(image);
+            const { images, check, other, inkMm2 } = split;
             if (inkMm2 !== null) ink[page] = Math.round(inkMm2);
             // A Tally slip and something else on one page (D77): nothing on it is read or kept,
             // and the person is asked to scan it again, Tally slips apart from other tickets.
-            if (images.length > 0 && other) {
+            if (split.mixed) {
               mixed.push(page);
               continue;
             }

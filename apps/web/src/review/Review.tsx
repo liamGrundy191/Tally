@@ -133,7 +133,7 @@ export function ReviewLayout() {
     search: search ? `?${search}` : '',
     list,
     skipped,
-    skip: (id) => setSkipped((s) => [...s, id]),
+    skip: (id) => setSkipped((s) => (s.includes(id) ? s : [...s, id])),
     forgetSkipped: () => setSkipped([]),
   };
   const filter = (f: string) => {

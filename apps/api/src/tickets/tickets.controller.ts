@@ -91,4 +91,12 @@ export class ProgressController {
   progress() {
     return this.tickets.progress();
   }
+
+  /** The person scanned the pages not read again (D77): their notice is no longer shown. */
+  @Post(':id/rescanned')
+  @HttpCode(204)
+  async rescanned(@Param('id') id: string) {
+    if (!z.uuid().safeParse(id).success) throw new NotFoundException('There is no such upload.');
+    await this.tickets.rescanned(id);
+  }
 }

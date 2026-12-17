@@ -489,8 +489,17 @@ describe('live progress', () => {
     expect(text()).toContain('scan3.pdf: read.Page 3 was not read: Tally found a Tally ticket');
     expect(text()).toContain('such as another ticket or a damaged Tally ticket');
     expect(text()).toContain('Pages 1, 4 and 7 were not read');
+    expect(text()).toContain('b.pdf: nothing read.');
     // An upload with pages not read is not counted as fully read.
     expect(text()).not.toContain('fully read');
+    replies['POST /api/progress/b/rescanned'] = { status: 204, body: '' };
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="I added the new scan of b.pdf"]')!
+        .click(),
+    );
+    await settle();
+    expect(calls.some((c) => c.path === '/api/progress/b/rescanned')).toBe(true);
   });
 
   it('says when an upload is splitting, and when reading it stopped', async () => {

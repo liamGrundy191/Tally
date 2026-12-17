@@ -171,6 +171,12 @@ describe.skipIf(!databaseUrl || !storageConfigured)('splitting an upload (step 2
       mixedPages: number[];
     }[];
     expect(progress.find((u) => u.id === uploadId)?.mixedPages).toEqual([0]);
+    // Once the person has added the new scan, the notice goes.
+    expect((await owner.send('POST', `/api/progress/${uploadId}/rescanned`)).status).toBe(204);
+    expect(await prisma.upload.findUnique({ where: { id: uploadId } })).toMatchObject({
+      mixedPages: [],
+    });
+    expect((await owner.send('POST', '/api/progress/not-an-id/rescanned')).status).toBe(404);
   }, 60_000);
 
   it('makes a file of another ticket alone into one ticket to type in (D76)', async () => {

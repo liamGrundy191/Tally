@@ -270,6 +270,15 @@ export class TicketsService {
     });
   }
 
+  /** Clears an upload's pages not read, once the person says they were scanned again (D77). */
+  async rescanned(uploadId: string) {
+    const { count } = await this.prisma.upload.updateMany({
+      where: { id: uploadId },
+      data: { mixedPages: [], failedPages: [] },
+    });
+    if (!count) throw new NotFoundException('There is no such upload.');
+  }
+
   /**
    * Saves a person's values. A doubt about the reading is settled by the save; the rule checks
    * run again on the new values, and a flag the person confirms as written (`accept`) is kept as

@@ -16,10 +16,10 @@ if (!path) {
 const outRoot = process.argv[3] ?? join('scan-output', basename(path, extname(path)));
 const pages = await scanPages(path);
 for (const [i, page] of pages.entries()) {
-  const { images, check, other, inkMm2 } = await splitSlips(page);
+  const { images, check, other, inkMm2, mixed } = await splitSlips(page);
   const ink = inkMm2 === null ? '' : ` (ink beside the slips: ${Math.round(inkMm2)} mm²)`;
   console.log(
-    images.length && other
+    mixed
       ? `Page ${i + 1}: ${images.length} slip(s) and something else: an upload refuses this page (D77)${ink}`
       : `Page ${i + 1}: ${images.length} slip(s)${other ? ', something not a Tally slip, to type in' : ''}${ink}`,
   );

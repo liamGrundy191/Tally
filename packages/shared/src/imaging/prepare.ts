@@ -516,6 +516,13 @@ export interface SplitPage {
    * MIN_REMAINDER_INK_MM2 after the first real months (D77).
    */
   inkMm2: number | null;
+  /**
+   * A page of Tally slips found by all four markers, as a flatbed scan gives them, with something
+   * else beside them: refused, to scan again (D77). Never set where a rescan could not help: a
+   * phone photo (its table counts as ink) or slips guessed from three marks (a printed time
+   * card's letters can look like that); those keep D76's way.
+   */
+  mixed: boolean;
 }
 
 /** An image stored with this ending is from a page a person must check: see SplitPage. */
@@ -581,6 +588,22 @@ async function inkMap(image: Buffer, width: number, height: number) {
     ink[i] = lum[i]! < INK_DARKNESS * paper || chroma[i]! > INK_CHROMA ? 0 : 255;
   return { ink: { data: ink, width, height } as Grey, lum, paper };
 }
+/**
+ * A photo's table or a scanner lid: most of the page's edge is not paper. A ticket on a scanned
+ * page leaves most of the edge white, so its page can be refused and scanned again (D77).
+ */
+function edgeCovered({ data, width, height }: Grey) {
+  const band = Math.max(1, Math.round(0.02 * Math.min(width, height)));
+  let ink = 0;
+  let all = 0;
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      if (y >= band && y < height - band && x >= band && x < width - band) continue;
+      all++;
+      if (data[y * width + x]! === 0) ink++;
+    }
+  return ink > all / 2;
+}
 /** Ink: darker than this share of the paper's brightness, or this coloured (0–255). */
 const INK_DARKNESS = 0.75;
 const INK_CHROMA = 40;
@@ -617,6 +640,7 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
   const detect = await toGrey(image, DETECT_PX, true);
   clearEdgeLines(detect);
   const { ink, lum, paper } = await inkMap(image, detect.width, detect.height);
+  const backdrop = edgeCovered(ink);
   clearEdgeLines(ink);
   // Marks the stretch made dark from almost nothing (the back of a two-sided scan, showing
   // through) are not markers: that page would be read as slips a second time.
@@ -659,18 +683,25 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
       const h = orient(one.points, detect);
       const inkMm2 = inkOutside(ink, [h], longSide(one.points));
       if (inkMm2 <= MIN_REMAINDER_INK_MM2)
-        return { images: [image], check: false, other: null, inkMm2 };
+        return { images: [image], check: false, other: null, inkMm2, mixed: false };
       // Ink beside that slip (several slips photographed at an angle, or another ticket): a
       // person checks the slip, and types in what is left (D76).
-      return { images: [image], check: true, other: await remainder(image, detect, [h]), inkMm2 };
+      return {
+        images: [image],
+        check: true,
+        other: await remainder(image, detect, [h]),
+        inkMm2,
+        mixed: false,
+      };
     }
     // With no slip at all the page is not a Tally ticket (D76).
-    if (found.length === 0) return { images: [], check: false, other: image, inkMm2: null };
+    if (found.length === 0)
+      return { images: [], check: false, other: image, inkMm2: null, mixed: false };
     // A slip known from three markers alone is read whole and flagged; with ink beside it, it is
     // cut out like any slip below and what is left is typed in (D76).
     const inkMm2 = inkOutside(ink, found, longSides[0]!);
     if (inkMm2 <= MIN_REMAINDER_INK_MM2)
-      return { images: [image], check: false, other: null, inkMm2 };
+      return { images: [image], check: false, other: null, inkMm2, mixed: false };
   }
 
   const { data, info } = await sharp(image)
@@ -733,7 +764,8 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
   const frameLong = longSides.reduce((a, b) => a + b) / longSides.length;
   const inkMm2 = inkOutside(ink, slips, frameLong);
   if (inkMm2 > MIN_REMAINDER_INK_MM2) {
-    return { images: out, check: true, other: await remainder(image, detect, slips), inkMm2 };
+    const other = await remainder(image, detect, slips);
+    return { images: out, check: true, other, inkMm2, mixed: quads > 0 && !backdrop };
   }
-  return { images: out, check: false, other: null, inkMm2 };
+  return { images: out, check: false, other: null, inkMm2, mixed: false };
 }
