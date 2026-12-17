@@ -1,5 +1,5 @@
 // `pnpm crops <scan> [out folder]`: cuts each page of a scan (PDF, JPEG or PNG) into its slips, as an
-// upload does (D71), straightens each slip, and saves the slip as stored, the straightened ticket
+// upload does (D71), straightens each slip, saves what is not a Tally slip (D76), and saves the slip as stored, the straightened ticket
 // and every field crop to scan-output/<scan name>/, so a person can check them.
 // Free: no AI calls. The scan-output/ folder is not committed.
 import { TEMPLATE_V1 } from '@tally/shared';
@@ -16,10 +16,14 @@ if (!path) {
 const outRoot = process.argv[3] ?? join('scan-output', basename(path, extname(path)));
 const pages = await scanPages(path);
 for (const [i, page] of pages.entries()) {
-  const { images, check } = await splitSlips(page);
+  const { images, check, other } = await splitSlips(page);
   console.log(
-    `Page ${i + 1}: ${images.length} image(s)${check ? ', all for a person to check' : ''}`,
+    `Page ${i + 1}: ${images.length} slip(s)${check ? ', all for a person to check' : ''}${other ? ', and something not a Tally slip, to type in' : ''}`,
   );
+  if (other) {
+    mkdirSync(join(outRoot, `page-${i + 1}`), { recursive: true });
+    writeFileSync(join(outRoot, `page-${i + 1}`, 'to-type-in.jpg'), other);
+  }
   for (const [s, slip] of images.entries()) {
     const prepared = await prepareTicket(slip, TEMPLATE_V1, { markers: !check });
     const dir = join(outRoot, `page-${i + 1}`, `slip-${s + 1}`);

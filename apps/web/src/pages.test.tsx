@@ -81,8 +81,8 @@ describe('the months page', () => {
     expect(text()).toContain('12 tickets to check before the Excel is complete.');
     expect(text()).not.toContain('September');
     expect(button('Open November 2026')?.getAttribute('href')).toBe('/months/m-nov');
-    expect(text()).toContain('4 tickets have no readable date yet');
-    expect(button('Add the dates')?.getAttribute('href')).toBe('/review?month=none');
+    expect(text()).toContain('4 tickets are in no month yet');
+    expect(button('Check them')?.getAttribute('href')).toBe('/review?month=none');
     expect(text()).not.toContain('Choose files');
     expect(button('Print tickets')?.getAttribute('href')).toBe('/api/templates/v1/pdf');
   });
@@ -122,7 +122,7 @@ describe('the top bar and the main page (T5.2)', () => {
     expect(text()).toContain('November 2026: 12 tickets to check');
     expect(button('Open November 2026')?.getAttribute('href')).toBe('/months/m-nov');
     expect(text()).not.toContain('October 2026'); // nothing to check there
-    expect(text()).toContain('4 tickets have no readable date yet');
+    expect(text()).toContain('4 tickets are in no month yet');
   });
 
   it('sends the old upload address to the main page', async () => {
@@ -639,10 +639,6 @@ describe('the upload page', () => {
     await act(async () => speed('Faster').click());
     await settle();
     expect(sendButton()?.textContent).toBe('Send 1 file (Faster)');
-    await act(async () => speed('Other').click());
-    await settle();
-    expect(sendButton()?.textContent).toBe('Send 1 file to type in yourself');
-    await act(async () => speed('Faster').click());
     await send();
     await FakeXhr.all[0]!.respond(200);
     expect(confirms()[0]!.body).toEqual({
@@ -809,15 +805,13 @@ describe('the upload page', () => {
     expect(text()).toContain('Not sent yet: 2 files');
   });
 
-  it('points to both places when some files are read and some typed in', async () => {
+  it('has no choice for other tickets: Tally finds them itself (D76)', async () => {
     await open('/');
+    expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(2);
+    expect(text()).toContain("Tickets that are not Tally's are found by themselves");
     await chooseAndSend(pdf('a.pdf'));
     await FakeXhr.all[0]!.respond(200);
-    await act(async () => speed('Other').click());
-    await chooseAndSend(pdf('b.pdf'));
-    await FakeXhr.all[1]!.respond(200);
-    expect(text()).toContain('the other tickets wait for you to type them in');
-    expect(button('Type them in now')?.getAttribute('href')).toBe('/review');
+    expect(confirms()[0]!.body).not.toHaveProperty('freeForm');
     expect(button('See your months')?.getAttribute('href')).toBe('/months');
   });
 

@@ -496,26 +496,82 @@ function inside(p: Point, poly: Point[]): boolean {
  * Pipeline step 2 for a page of printed slips (D71): one image per slip on the page, top to
  * bottom, each cut out with everything outside the slip whited out, so a neighbouring slip can
  * never be read with it. Straightening is left to prepareTicket, as for any scan.
- * - No slip found: the page as it is (one ticket, flagged later as today).
- * - Ink left outside the slips found (a slip without its markers, another kind of ticket): one
- *   more image, the page with the slips found whited out, so a person sees what is left.
+ * - No slip found: not a Tally ticket (D76), the page as it is, for a person to type in.
+ * - Ink left outside the slips found (a slip without its markers, another kind of ticket): the
+ *   page with the slips found whited out, for a person to type in.
  */
 /**
- * The images of a page, and whether a person must check them all: true when something was left
- * outside the slips found. Slips stacked deep over each other can then be cut wrongly, and what
- * is left can hold slips whose half-covered markers still look like a frame, so none of that
- * page's images is trusted to be straightened and read as a clean slip.
+ * The slips of a page to read, whether a person must check them all, and what a person types in.
+ * `check` is true when something was left outside the slips found: slips stacked deep over each
+ * other can then be cut wrongly, so none of that page's slips is trusted to be straightened and
+ * read as a clean slip.
  */
 export interface SplitPage {
   images: Buffer[];
   check: boolean;
+  /** What is not a Tally slip found (D76): never read, a person types it in from this image. */
+  other: Buffer | null;
 }
 
 /** An image stored with this ending is from a page a person must check: see SplitPage. */
 export const CHECK_SUFFIX = '-check.jpg';
 
+/**
+ * Whites out the dark lines a scanner draws along the page edges (unbroken dark runs a quarter of
+ * the page long, in rows or columns near an edge), so a slip cut off at the edge keeps its
+ * markers apart from the line (D76). A marker or writing is never that long, so a marker beside
+ * such a run (a dark table around a photo) is kept.
+ */
+function clearEdgeLines(img: Grey) {
+  const { data, width, height } = img;
+  const clear = (from: number, step: number, count: number) => {
+    let start = -1;
+    for (let i = 0; i <= count; i++) {
+      if (i < count && data[from + i * step]! < 80) {
+        if (start < 0) start = i;
+        continue;
+      }
+      if (start >= 0 && i - start >= count / 4)
+        for (let j = start; j < i; j++) data[from + j * step] = 255;
+      start = -1;
+    }
+  };
+  const band = (n: number) => Math.round(n * 0.03);
+  for (let y = 0; y < height; y++)
+    if (y < band(height) || y >= height - band(height)) clear(y * width, 1, width);
+  for (let x = 0; x < width; x++)
+    if (x < band(width) || x >= width - band(width)) clear(x, width, height);
+}
+
+/** The page with the given slips and their margin whited out: what is left to type in (D76). */
+async function remainder(image: Buffer, detect: Grey, slips: Homography[]) {
+  const { data, info } = await sharp(image)
+    .rotate()
+    .flatten({ background: '#ffffff' })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const ch = info.channels;
+  const scale = info.width / detect.width;
+  for (const h of slips) {
+    const mask = outline(h, REMAINDER_MARGIN_MM).map((p) => ({ x: p.x * scale, y: p.y * scale }));
+    const top = Math.max(0, Math.floor(Math.min(...mask.map((p) => p.y))));
+    const bottom = Math.min(info.height, Math.ceil(Math.max(...mask.map((p) => p.y))));
+    const left = Math.max(0, Math.floor(Math.min(...mask.map((p) => p.x))));
+    const right = Math.min(info.width, Math.ceil(Math.max(...mask.map((p) => p.x))));
+    for (let y = top; y < bottom; y++)
+      for (let x = left; x < right; x++)
+        if (inside({ x: x + 0.5, y: y + 0.5 }, mask))
+          data.fill(255, (y * info.width + x) * ch, (y * info.width + x + 1) * ch);
+  }
+  return sharp(data, { raw: { width: info.width, height: info.height, channels: ch } })
+    .jpeg({ quality: 90 })
+    .toBuffer();
+}
+
 export async function splitSlips(image: Buffer): Promise<SplitPage> {
   const detect = await toGrey(image, DETECT_PX, true);
+  clearEdgeLines(detect);
   let pool = darkBlobs(detect);
   const found: Homography[] = []; // slip millimetres → detect pixels
   const longSides: number[] = [];
@@ -542,13 +598,23 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
     take(q);
   }
   // No slip, or one slip known only from three markers (a phone photo at an angle can look like
-  // that): the page as it is, as before. Reading finds one slip in it with wider limits; if ink
-  // is left outside that slip (several slips photographed at an angle), a person checks it.
+  // that): the page as it is, as before. Reading finds one slip in it with wider limits.
   if (found.length === 0 || (quads === 0 && found.length === 1)) {
     const one = findMarkerQuad(darkBlobs(detect), detect);
-    if (!one) return { images: [image], check: false }; // read unstraightened and flagged anyway
-    const ink = inkOutside(detect, [orient(one.points, detect)], longSide(one.points));
-    return { images: [image], check: ink > MIN_REMAINDER_INK_MM2 };
+    if (one) {
+      const h = orient(one.points, detect);
+      if (inkOutside(detect, [h], longSide(one.points)) <= MIN_REMAINDER_INK_MM2)
+        return { images: [image], check: false, other: null };
+      // Ink beside that slip (several slips photographed at an angle, or another ticket): a
+      // person checks the slip, and types in what is left (D76).
+      return { images: [image], check: true, other: await remainder(image, detect, [h]) };
+    }
+    // With no slip at all the page is not a Tally ticket (D76).
+    if (found.length === 0) return { images: [], check: false, other: image };
+    // A slip known from three markers alone is read whole and flagged; with ink beside it, it is
+    // cut out like any slip below and what is left is typed in (D76).
+    if (inkOutside(detect, found, longSides[0]!) <= MIN_REMAINDER_INK_MM2)
+      return { images: [image], check: false, other: null };
   }
 
   const { data, info } = await sharp(image)
@@ -608,19 +674,9 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
   }
 
   // What is left once the slips found are whited out: ink there is something not yet read.
-  const masks = slips.map((h) => outline(h, REMAINDER_MARGIN_MM));
   const frameLong = longSides.reduce((a, b) => a + b) / longSides.length;
   if (inkOutside(detect, slips, frameLong) > MIN_REMAINDER_INK_MM2) {
-    const rest = Buffer.from(data);
-    for (const mask of masks.map((m) => m.map(toSrc))) {
-      const { left, top, right, bottom } = bounds(mask);
-      for (let y = top; y < bottom; y++)
-        for (let x = left; x < right; x++)
-          if (inside({ x: x + 0.5, y: y + 0.5 }, mask))
-            rest.fill(255, (y * info.width + x) * ch, (y * info.width + x + 1) * ch);
-    }
-    out.push(await encode(rest, info.width, info.height));
-    return { images: out, check: true };
+    return { images: out, check: true, other: await remainder(image, detect, slips) };
   }
-  return { images: out, check: false };
+  return { images: out, check: false, other: null };
 }

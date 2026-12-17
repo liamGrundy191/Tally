@@ -35,7 +35,7 @@ All 70 decisions, with the reasons, are in [`docs/DECISIONS.md`](docs/DECISIONS.
 
 ## Also in it
 
-- **Other tickets:** paper that isn't Tally's own can be uploaded too, is never read, and is typed in by a person next to its scan, one line per shift.
+- **Other tickets:** paper that isn't Tally's own can be uploaded with the rest; Tally finds it by itself, never reads it, and a person types it in next to its scan, one line per shift.
 - **57 rate and morning hours:** an optional pay-rate tick per ticket and hours typed per workplace, filling their own columns in the Excel.
 - **Spelling lists:** the agency's workplaces and worker names help the reader and group the results.
 - **Duplicates and similar names:** possible duplicate tickets and look-alike workplace names are always asked about, never decided by the system.

@@ -118,9 +118,10 @@ describe.skipIf(!databaseUrl || !storageConfigured)('uploading scans (T1.3)', ()
     expect(
       tickets.map((t) => [t.upload.originalFilename, t.pageIndex, t.status, t.monthId]),
     ).toEqual([
-      ['week 1.pdf', 0, 'processing', null],
-      ['week 1.pdf', 10, 'processing', null], // page 2, slip 1 (D71)
-      ['photo.png', 0, 'processing', null],
+      // Blank pages, with no Tally slip on them: each kept for a person to type in (D76).
+      ['week 1.pdf', 0, 'needs_manual_entry', null],
+      ['week 1.pdf', 10, 'needs_manual_entry', null], // page 2 (D71)
+      ['photo.png', 0, 'needs_manual_entry', null],
     ]);
     // Only the page images are kept: the file as uploaded is deleted (step 2).
     expect(await files.keys()).toEqual(tickets.map((t) => t.s3KeyPage).sort());

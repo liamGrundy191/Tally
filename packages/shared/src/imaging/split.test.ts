@@ -112,20 +112,16 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     }
   });
 
-  it('never drops a slip without markers: what is left is sent on, and the whole page is checked', async () => {
+  it('never drops a slip without markers: what is left is typed in, and the whole page is checked', async () => {
     const bare = await written(
       await withoutMarkers(['topLeft', 'topRight', 'bottomLeft', 'bottomRight']),
     );
     const split = await splitSlips(await page([await written(slip), bare, await written(slip)]));
-    // The two slips found, then the rest of the page with the slips found whited out; a person
-    // checks every image of the page.
-    expect(split.images).toHaveLength(3);
+    // The two slips found are read and checked; the rest of the page, with the slips found
+    // whited out, is typed in by a person (D76).
     expect(split.check).toBe(true);
-    expect(await flagsOf(split)).toEqual([
-      ['MARKERS_NOT_FOUND'],
-      ['MARKERS_NOT_FOUND'],
-      ['MARKERS_NOT_FOUND'],
-    ]);
+    expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND'], ['MARKERS_NOT_FOUND']]);
+    expect(split.other).not.toBeNull();
   });
 
   it('sends every image of a page with slips stacked deep over each other to a person', async () => {
@@ -156,6 +152,7 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     };
     const split = await splitSlips(await page([slip, slip], { extra: [square] }));
     expect(split.images).toHaveLength(2);
+    expect(split.other).toBeNull();
   });
 
   it('never takes the markers of two neighbouring slips for one slip', async () => {
@@ -196,7 +193,8 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     // A slip with two markers left cannot be found; the rest of the page holds it.
     const half = await written(await withoutMarkers(['topRight', 'bottomRight']));
     const split = await splitSlips(await page([await written(slip), half]));
-    expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND'], ['MARKERS_NOT_FOUND']]);
+    expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND']]);
+    expect(split.other).not.toBeNull();
   });
 
   it('sends on a slip without markers written in light pen', async () => {
@@ -214,7 +212,8 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
       await withoutMarkers(['topLeft', 'topRight', 'bottomLeft', 'bottomRight']),
     );
     const split = await splitSlips(await page([slip, bare]));
-    expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND'], ['MARKERS_NOT_FOUND']]);
+    expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND']]);
+    expect(split.other).not.toBeNull();
   });
 
   it('sends to a person a page of slips photographed at an angle, kept whole', async () => {
@@ -244,10 +243,167 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     expect(await flagsOf(split)).toEqual([[]]);
   });
 
-  it('keeps a page with no slip on it exactly as scanned', async () => {
+  it('keeps a page with no slip on it exactly as scanned, to be typed in (D76)', async () => {
+    // A blank back side too: never dropped, a person removes it.
     const blank = await sharp({ create: { ...A4, channels: 3, background: '#ffffff' } })
       .jpeg()
       .toBuffer();
-    expect(await splitSlips(blank)).toEqual({ images: [blank], check: false });
+    expect(await splitSlips(blank)).toEqual({ images: [], check: false, other: blank });
+  });
+});
+
+/** A black square the size of a marker, centred on (x, y) mm of the page. */
+const blot = (x: number, y: number, side = MARKER_MM.size): OverlayOptions => ({
+  input: { create: { width: px(side), height: px(side), channels: 3, background: '#000000' } },
+  left: px(x - side / 2),
+  top: px(y - side / 2),
+});
+
+/** Another kind of ticket: a printed grid with handwriting, and no corner markers. */
+async function foreignTicket(extra: OverlayOptions[] = []) {
+  const lines = Array.from({ length: 12 }, (_, i) => {
+    const y = 40 + i * 12;
+    return `<line x1="${px(20)}" y1="${px(y)}" x2="${px(190)}" y2="${px(y)}" stroke="#2a7fb8" stroke-width="${px(0.4)}"/>`;
+  }).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${A4.width}" height="${A4.height}">
+    <rect x="${px(20)}" y="${px(20)}" width="${px(170)}" height="${px(160)}" fill="none" stroke="#2a7fb8" stroke-width="${px(0.6)}"/>
+    ${lines}
+    <text x="${px(30)}" y="${px(33)}" font-size="${px(7)}" font-family="sans-serif" fill="#2a7fb8">EMPLOYEE NO.  NAME</text>
+    <text x="${px(40)}" y="${px(62)}" font-size="${px(8)}" font-family="sans-serif" fill="#1a1a6e">10:00  00:20</text>
+    <text x="${px(40)}" y="${px(74)}" font-size="${px(8)}" font-family="sans-serif" fill="#1a1a6e">12:00  03:20</text>
+  </svg>`;
+  return sharp({ create: { ...A4, channels: 3, background: '#ffffff' } })
+    .composite([{ input: Buffer.from(svg) }, ...extra])
+    .png()
+    .toBuffer();
+}
+
+/** A slip whose top is cut off down through its top markers by `fraction` of their height. */
+const cutTop = (fraction: number) =>
+  sharp(slip)
+    .composite([
+      {
+        input: {
+          create: {
+            width: px(SLIP_MM.width),
+            height: px(MARKER_MM.inset + fraction * MARKER_MM.size),
+            channels: 3,
+            background: '#ffffff',
+          },
+        },
+        left: 0,
+        top: 0,
+      },
+    ])
+    .png()
+    .toBuffer();
+
+describe('Tally tickets and other tickets told apart (D76)', { timeout: 120_000 }, () => {
+  it('reads a slip alone on its page that lost one corner marker', async () => {
+    const torn = await written(await withoutMarkers(['topRight']));
+    const split = await splitSlips(await page([torn]));
+    expect(split.other).toBeNull();
+    expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND']]);
+  });
+
+  it('never reads a slip with only two markers as a clean slip: a person types it in', async () => {
+    const half = await written(await withoutMarkers(['topRight', 'bottomRight']));
+    const split = await splitSlips(await page([half]));
+    // Typed in; or, where two letters happen to stand in for the lost markers (the fonts differ
+    // between machines), read whole for a person to check, with the page also kept to type in.
+    expect(split.other).not.toBeNull();
+    expect(split.images.length === 0 || split.check).toBe(true);
+  });
+
+  it('leaves another kind of ticket to be typed in, even with a marker-like blot or two', async () => {
+    for (const blots of [[], [blot(150, 120)], [blot(150, 120), blot(60, 200)]]) {
+      const scan = await foreignTicket(blots);
+      expect(await splitSlips(scan), `${blots.length} blot(s)`).toEqual({
+        images: [],
+        check: false,
+        other: scan,
+      });
+    }
+  });
+
+  it('reads another ticket whose blots line up exactly like markers, and flags it', async () => {
+    // Three blots at a right angle in a slip's proportions: taken for a slip that lost a marker.
+    // Never read as clean: a person checks it.
+    const w = SLIP_MM.width - 2 * (MARKER_MM.inset + MARKER_MM.size / 2);
+    const h = SLIP_MM.height - 2 * (MARKER_MM.inset + MARKER_MM.size / 2);
+    // Placed between the card's ruled lines, which would join a blot to them.
+    const scan = await foreignTicket([blot(30, 48), blot(30 + w, 48), blot(30, 48 + h)]);
+    const split = await splitSlips(scan);
+    expect(split.images).toHaveLength(1);
+    for (const flags of await flagsOf(split)) expect(flags).toContain('MARKERS_NOT_FOUND');
+  });
+
+  it('reads a slip whose top markers are cut off by up to half', async () => {
+    for (const fraction of [0.25, 0.5]) {
+      const split = await splitSlips(await page([await written(await cutTop(fraction))]));
+      expect(split.other, `cut ${fraction}`).toBeNull();
+      expect(split.images, `cut ${fraction}`).toHaveLength(1);
+    }
+  });
+
+  it('leaves a slip whose top markers are cut off by more than half to be typed in', async () => {
+    const scan = await page([await written(await cutTop(0.8))]);
+    expect((await splitSlips(scan)).other).toEqual(scan);
+  });
+
+  it('reads a slip cut off at the very top of the scan, along its dark edge line', async () => {
+    // The scanner draws a dark line along the page edge; the cut markers touch it.
+    const cut = await written(await cutTop(0.25));
+    const top = px(MARKER_MM.inset + 0.25 * MARKER_MM.size);
+    const edged = await sharp({ create: { ...A4, channels: 3, background: '#ffffff' } })
+      .composite([
+        {
+          input: await sharp(cut)
+            .extract({ left: 0, top, width: px(SLIP_MM.width), height: px(SLIP_MM.height) - top })
+            .toBuffer(),
+          left: px(15),
+          top: 0,
+        },
+        {
+          input: { create: { width: A4.width, height: px(1), channels: 3, background: '#000000' } },
+          left: 0,
+          top: 0,
+        },
+      ])
+      .png()
+      .toBuffer();
+    const split = await splitSlips(edged);
+    expect(split.other).toBeNull();
+    expect(split.images).toHaveLength(1);
+  });
+
+  it('types in another ticket beside a slip known from three markers, and reads the slip', async () => {
+    const torn = await written(await withoutMarkers(['topRight']));
+    const card = `<svg xmlns="http://www.w3.org/2000/svg" width="${A4.width}" height="${A4.height}">
+      ${Array.from({ length: 8 }, (_, i) => `<line x1="${px(20)}" y1="${px(150 + i * 12)}" x2="${px(190)}" y2="${px(150 + i * 12)}" stroke="#2a7fb8" stroke-width="${px(0.5)}"/>`).join('')}
+      <text x="${px(30)}" y="${px(162)}" font-size="${px(8)}" font-family="sans-serif" fill="#1a1a6e">10:00  00:20  12:00</text>
+    </svg>`;
+    const split = await splitSlips(await page([torn], { extra: [{ input: Buffer.from(card) }] }));
+    expect(split.images).toHaveLength(1);
+    expect(split.check).toBe(true);
+    expect(split.other).not.toBeNull();
+  });
+
+  it('keeps the markers of a slip photographed on a dark table, close to the edge', async () => {
+    const photo = await sharp({ create: { ...A4, channels: 3, background: '#202020' } })
+      .composite([{ input: await written(slip), left: px(15), top: px(3) }])
+      .png()
+      .toBuffer();
+    expect((await splitSlips(photo)).images).toHaveLength(1);
+  });
+
+  it('still finds the slips of a page scanned at 150 DPI', async () => {
+    const low = await sharp(printed)
+      .resize(Math.round((A4.width * 150) / DPI))
+      .png()
+      .toBuffer();
+    const split = await splitSlips(low);
+    expect(split.images).toHaveLength(4);
+    expect(split.other).toBeNull();
   });
 });
