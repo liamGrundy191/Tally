@@ -83,6 +83,8 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
   it('keeps a page with one slip as one slip', async () => {
     const split = await splitSlips(await page([await written(slip)]));
     expect(await flagsOf(split)).toEqual([[]]);
+    // The ink left beside it is measured, as a note for tuning (D77): a clean page has next to none.
+    expect(split.inkMm2).toBeLessThan(10);
   });
 
   it('cuts out a slip that lost a corner marker, in its place top to bottom, and flags it', async () => {
@@ -122,6 +124,7 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     expect(split.check).toBe(true);
     expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND'], ['MARKERS_NOT_FOUND']]);
     expect(split.other).not.toBeNull();
+    expect(split.inkMm2).toBeGreaterThan(100);
   });
 
   it('sends every image of a page with slips stacked deep over each other to a person', async () => {
@@ -248,7 +251,13 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     const blank = await sharp({ create: { ...A4, channels: 3, background: '#ffffff' } })
       .jpeg()
       .toBuffer();
-    expect(await splitSlips(blank)).toEqual({ images: [], check: false, other: blank });
+    expect(await splitSlips(blank)).toEqual({
+      images: [],
+      check: false,
+      other: blank,
+      inkMm2: null,
+      mixed: false,
+    });
   });
 });
 
@@ -322,6 +331,8 @@ describe('Tally tickets and other tickets told apart (D76)', { timeout: 120_000 
         images: [],
         check: false,
         other: scan,
+        inkMm2: null,
+        mixed: false,
       });
     }
   });
@@ -377,6 +388,34 @@ describe('Tally tickets and other tickets told apart (D76)', { timeout: 120_000 
     expect(split.images).toHaveLength(1);
   });
 
+  it('notices a sticky note beside two slips: its paper and thin pen count as ink (D77)', async () => {
+    const note = `<svg xmlns="http://www.w3.org/2000/svg" width="${px(50)}" height="${px(50)}">
+      <rect width="100%" height="100%" fill="#fff59d"/>
+      <text x="${px(5)}" y="${px(20)}" font-size="${px(6)}" font-family="sans-serif" fill="#3949ab">Noa 7-15</text>
+    </svg>`;
+    const slips = [await written(slip), await written(slip)];
+    const split = await splitSlips(
+      await page(slips, { extra: [{ input: Buffer.from(note), left: px(40), top: px(200) }] }),
+    );
+    // Before D77 the contrast stretch, set by the slips' markers, hid the note: about 30 mm².
+    expect(split.inkMm2).toBeGreaterThan(1000);
+    expect(split.other).not.toBeNull();
+    expect(split.mixed).toBe(true);
+  });
+
+  it('never reads the back of a two-sided scan, where the slips show through faintly', async () => {
+    const front = await page([await written(slip), await written(slip), await written(slip)]);
+    // Mirrored and faint: the darkest mark is 10 grey levels under the paper.
+    const back = await sharp(front)
+      .flop()
+      .linear(10 / 255, 245)
+      .png()
+      .toBuffer();
+    const split = await splitSlips(back);
+    expect(split.images).toEqual([]);
+    expect(split.other).toEqual(back);
+  });
+
   it('types in another ticket beside a slip known from three markers, and reads the slip', async () => {
     const torn = await written(await withoutMarkers(['topRight']));
     const card = `<svg xmlns="http://www.w3.org/2000/svg" width="${A4.width}" height="${A4.height}">
@@ -387,6 +426,9 @@ describe('Tally tickets and other tickets told apart (D76)', { timeout: 120_000 
     expect(split.images).toHaveLength(1);
     expect(split.check).toBe(true);
     expect(split.other).not.toBeNull();
+    // Not refused (D77): a slip known from three marks may be a time card's letters, which
+    // scanning again would never change.
+    expect(split.mixed).toBe(false);
   });
 
   it('keeps the markers of a slip photographed on a dark table, close to the edge', async () => {

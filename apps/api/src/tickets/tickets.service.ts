@@ -259,6 +259,7 @@ export class TicketsService {
         pages: u.pageCount,
         splitting: u.s3KeyOriginal !== null,
         failedPages: u.failedPages,
+        mixedPages: u.mixedPages,
         tickets: Object.fromEntries(
           Object.values(TicketStatus).map((s) => [
             s,
@@ -267,6 +268,15 @@ export class TicketsService {
         ),
       };
     });
+  }
+
+  /** Clears an upload's pages not read, once the person says they were scanned again (D77). */
+  async rescanned(uploadId: string) {
+    const { count } = await this.prisma.upload.updateMany({
+      where: { id: uploadId },
+      data: { mixedPages: [], failedPages: [] },
+    });
+    if (!count) throw new NotFoundException('There is no such upload.');
   }
 
   /**
@@ -280,7 +290,7 @@ export class TicketsService {
       const t = await this.locked(tx, id, body.version, line.target?.id);
       if (t.freeForm) throw new BadRequestException(OTHER_TICKET);
       return this.apply(tx, userId, t, body.version, line, body.rate57, false);
-    });
+    }, LONG);
     for (const m of months) await this.organiser.organise(m);
     return this.get(id);
   }
@@ -645,7 +655,7 @@ export class TicketsService {
       const t = await this.locked(tx, id, version);
       await this.excludeOne(tx, userId, t, version);
       return t.monthId;
-    });
+    }, LONG);
     if (monthId) await this.organiser.organise(monthId);
   }
 
@@ -768,7 +778,7 @@ export class TicketsService {
         after: { status: 'processing' },
       });
       return t.monthId;
-    });
+    }, LONG);
     // Its duplicate questions went with it: the other tickets may be verified again.
     if (monthId) await this.organiser.organise(monthId);
   }

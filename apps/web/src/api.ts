@@ -45,6 +45,8 @@ export interface MonthTicket {
   shiftDate: string | null;
   totalMinutes: number | null;
   status: TicketStatus;
+  /** Typed in from another ticket (D68): removed only in its form, where all its shifts show. */
+  freeForm: boolean;
 }
 
 export interface MonthDetail extends MonthSummary {
@@ -150,6 +152,8 @@ export interface UploadProgress {
   pages: number | null;
   splitting: boolean;
   failedPages: number[];
+  /** Pages with a Tally slip and something else together: refused, to scan again (D77). */
+  mixedPages: number[];
   tickets: Counts;
 }
 

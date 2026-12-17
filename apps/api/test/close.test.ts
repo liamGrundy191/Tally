@@ -222,6 +222,11 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
         'Some tickets are still being read. Try again when reading has finished.',
       );
       await prisma.ticket.delete({ where: { id: reading.id } });
+      // An upload not yet split has no ticket at all, and may hold October's hours.
+      await prisma.upload.update({ where: { id: u }, data: { s3KeyOriginal: 'uploads/x.pdf' } });
+      res = await close(oct.monthId, 'October 2026');
+      expect(res.status).toBe(409);
+      await prisma.upload.update({ where: { id: u }, data: { s3KeyOriginal: null } });
       // A ticket dated in October that waits outside it for a person (6c).
       const outside = await ticket(u, null, null, 'Ben', {
         status: 'needs_review',
@@ -540,6 +545,21 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       expect(await prisma.auditEntry.count({ where: { entityId: old } })).toBe(0);
       expect(await files.keys()).not.toContain(`pages/${old}/0.jpg`);
       expect(await prisma.upload.count({ where: { id: recent } })).toBe(1);
+    });
+
+    it('keeps an upload whose pages were refused for 45 days: its notice says to rescan (D77)', async () => {
+      const refused = await upload('refused.pdf');
+      const at = (days: number) =>
+        prisma.upload.update({
+          where: { id: refused },
+          data: { mixedPages: [0], createdAt: new Date(Date.now() - days * 24 * 3600_000) },
+        });
+      await at(8);
+      await purger.check();
+      expect(await prisma.upload.count({ where: { id: refused } })).toBe(1);
+      await at(46);
+      await purger.check();
+      expect(await prisma.upload.count({ where: { id: refused } })).toBe(0);
     });
 
     it('deletes nothing early when only one of the two clocks says it is time', async () => {

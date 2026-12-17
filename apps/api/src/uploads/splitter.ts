@@ -61,6 +61,10 @@ export class Splitter {
     const base = old.length ? (Math.max(...old.map((t) => t.pageIndex)) + 1) * SLOTS_PER_PAGE : 0;
     const pages = upload.pageCount!;
     const failed: number[] = [];
+    // A refused page has no ticket, so a split run again after a crash looks at it again.
+    const mixed: number[] = [];
+    // shortcut: a page done in an earlier attempt keeps -1; fine for a rough note (D77).
+    const ink: number[] = Array<number>(pages).fill(-1);
     let replaced = false;
 
     if (done.size < pages) {
@@ -89,9 +93,17 @@ export class Splitter {
                 : await imageToJpeg(await readFile(path));
             // Another kind of ticket (D68) is never cut up or read: a person types it in from the
             // scan. Sent as such before D76; since then the page tells.
-            const { images, check, other } = upload.freeForm
-              ? { images: [], check: false, other: image }
+            const split = upload.freeForm
+              ? { images: [], check: false, other: image, inkMm2: null, mixed: false }
               : await splitSlips(image);
+            const { images, check, other, inkMm2 } = split;
+            if (inkMm2 !== null) ink[page] = Math.round(inkMm2);
+            // A Tally slip and something else on one page (D77): nothing on it is read or kept,
+            // and the person is asked to scan it again, Tally slips apart from other tickets.
+            if (split.mixed) {
+              mixed.push(page);
+              continue;
+            }
             const tickets = [];
             for (const [slip, slipImage] of [...images, ...(other ? [other] : [])].entries()) {
               const s3KeyPage = `pages/${uploadId}/${page}-${slip}${check ? CHECK_SUFFIX : '.jpg'}`;
@@ -128,7 +140,7 @@ export class Splitter {
     await this.prisma.$transaction(async (tx) => {
       await tx.upload.update({
         where: { id: uploadId },
-        data: { s3KeyOriginal: null, failedPages: failed },
+        data: { s3KeyOriginal: null, failedPages: failed, mixedPages: mixed, inkMm2: ink },
       });
       await this.boss.send(READ_UPLOAD, { uploadId }, { db: fromPrisma(tx) });
     });

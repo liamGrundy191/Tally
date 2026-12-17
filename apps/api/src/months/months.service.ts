@@ -256,6 +256,7 @@ export class MonthsService {
             workplaceRaw: true,
             firstName: true,
             rate57: true,
+            freeForm: true,
           },
         },
       },

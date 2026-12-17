@@ -16,9 +16,12 @@ if (!path) {
 const outRoot = process.argv[3] ?? join('scan-output', basename(path, extname(path)));
 const pages = await scanPages(path);
 for (const [i, page] of pages.entries()) {
-  const { images, check, other } = await splitSlips(page);
+  const { images, check, other, inkMm2, mixed } = await splitSlips(page);
+  const ink = inkMm2 === null ? '' : ` (ink beside the slips: ${Math.round(inkMm2)} mm²)`;
   console.log(
-    `Page ${i + 1}: ${images.length} slip(s)${check ? ', all for a person to check' : ''}${other ? ', and something not a Tally slip, to type in' : ''}`,
+    mixed
+      ? `Page ${i + 1}: ${images.length} slip(s) and something else: an upload refuses this page (D77)${ink}`
+      : `Page ${i + 1}: ${images.length} slip(s)${other ? ', something not a Tally slip, to type in' : ''}${ink}`,
   );
   if (other) {
     mkdirSync(join(outRoot, `page-${i + 1}`), { recursive: true });

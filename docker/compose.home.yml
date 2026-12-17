@@ -66,7 +66,15 @@ services:
 
   minio-setup:
     image: chainguard/minio@sha256:e9cf6b99c226e9539ed0f14b6f00e37b07da153c7ba1f4f8709c807574b471ec
-    entrypoint: ['sh', '-c', 'until mc ready l; do sleep 1; done; mc mb --ignore-existing l/tally']
+    # Uploaded files never split (sending stopped after the file arrived) are deleted after 2
+    # days, as on AWS (section 12). The rule is added once: this image has no grep, hence `case`.
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        until mc ready l; do sleep 1; done; mc mb --ignore-existing l/tally;
+        case "$$(mc ilm rule ls l/tally 2>&1)" in *uploads/*) ;;
+        *) mc ilm rule add --expire-days 2 --prefix uploads/ l/tally ;; esac
     environment:
       MC_HOST_l: 'http://tally:${STORAGE_PASSWORD}@minio:19100'
     depends_on:

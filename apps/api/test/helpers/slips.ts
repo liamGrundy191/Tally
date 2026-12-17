@@ -60,3 +60,22 @@ export async function withOtherTicket(pdf: Uint8Array) {
   page.drawText('EMPLOYEE NO.  10:00  00:20', { x: 30 * MM, y: 265 * MM, size: 14 });
   return doc.save();
 }
+
+/** A PDF of one A4 page with a slip at the top and another kind of ticket below it (D77). */
+export async function mixedPagePdf(_pages: number, title: string) {
+  const slip = (await PDFDocument.load(await slipsPdf(1, title))).getPage(0);
+  const withOther = await PDFDocument.load(await withOtherTicket(await slipsPdf(1, title)));
+  const doc = await PDFDocument.create();
+  doc.setTitle(title);
+  const top = await doc.embedPage(slip);
+  const below = await doc.embedPage(withOther.getPage(1), {
+    left: 0,
+    right: 210 * MM,
+    top: 280 * MM,
+    bottom: 120 * MM,
+  });
+  const page = doc.addPage([210 * MM, 297 * MM]);
+  page.drawPage(top, { x: 10 * MM, y: 297 * MM - 10 * MM - top.height });
+  page.drawPage(below, { x: 0, y: 10 * MM });
+  return doc.save();
+}

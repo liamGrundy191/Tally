@@ -48,6 +48,7 @@ const upload = (over: object = {}) => ({
   pages: 40,
   splitting: false,
   failedPages: [],
+  mixedPages: [],
   tickets: counts({ processing: 28, verified: 12 }),
   ...over,
 });
@@ -405,6 +406,26 @@ describe('the month page', () => {
     expect(url()).toBe('/months/m-nov/check/t1');
   });
 
+  it('offers no Remove on a typed-in shift: in its form, not all its shifts at once (D68)', async () => {
+    replies['GET /api/months/m-nov'] = {
+      status: 200,
+      body: {
+        ...SMALL,
+        workplaces: [
+          {
+            groupId: 'g1',
+            name: 'עינב',
+            rows: [{ name: 'Yael', tickets: [ticket('t1', { freeForm: true })] }],
+            unnamed: [],
+          },
+        ],
+      },
+    };
+    await open('/months/m-nov');
+    expect(container.querySelector('[aria-label="Open Yael, 10/11/26"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Remove Yael, 10/11/26"]')).toBeNull();
+  });
+
   it('removes a ticket after asking, naming the version shown', async () => {
     replies['GET /api/months/m-nov'] = { status: 200, body: SMALL };
     replies['POST /api/tickets/t1/exclude'] = {
@@ -434,7 +455,7 @@ describe('live progress', () => {
     replies['GET /api/months'] = { status: 200, body: [] };
     replies['GET /api/progress'] = { status: 200, body: [upload({ filename: 'סריקה.pdf' })] };
     await open('/');
-    expect(text()).toContain('סריקה.pdf: reading: 12 of 40 pages done');
+    expect(text()).toContain('סריקה.pdf: reading: 12 of 40 tickets done');
     const opened = calls.filter((c) => c.path === '/api/progress').length;
     const asked = () => calls.filter((c) => c.path === '/api/progress').length - opened;
     await act(async () => vi.advanceTimersByTime(3000));
@@ -447,11 +468,38 @@ describe('live progress', () => {
     };
     await act(async () => vi.advanceTimersByTime(3000));
     await settle();
-    expect(text()).toContain('1 upload fully read');
+    // Pages not opened: the upload is not counted as fully read (D77).
+    expect(text()).not.toContain('fully read');
     expect(text()).toContain('2 pages could not be opened: scan them again');
     await act(async () => vi.advanceTimersByTime(9000));
     await settle();
     expect(asked()).toBe(2);
+  });
+
+  it('names the pages refused for holding a Tally ticket and another ticket (D77)', async () => {
+    replies['GET /api/months'] = { status: 200, body: [] };
+    replies['GET /api/progress'] = {
+      status: 200,
+      body: [
+        upload({ tickets: counts({ verified: 3 }), mixedPages: [2] }),
+        upload({ id: 'b', filename: 'b.pdf', tickets: counts(), mixedPages: [0, 3, 6] }),
+      ],
+    };
+    await open('/');
+    expect(text()).toContain('scan3.pdf: read.Page 3 was not read: Tally found a Tally ticket');
+    expect(text()).toContain('such as another ticket or a damaged Tally ticket');
+    expect(text()).toContain('Pages 1, 4 and 7 were not read');
+    expect(text()).toContain('b.pdf: nothing read.');
+    // An upload with pages not read is not counted as fully read.
+    expect(text()).not.toContain('fully read');
+    replies['POST /api/progress/b/rescanned'] = { status: 204, body: '' };
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="I added the new scan of b.pdf"]')!
+        .click(),
+    );
+    await settle();
+    expect(calls.some((c) => c.path === '/api/progress/b/rescanned')).toBe(true);
   });
 
   it('says when an upload is splitting, and when reading it stopped', async () => {
@@ -471,7 +519,7 @@ describe('live progress', () => {
     const opened = calls.filter((c) => c.path === '/api/progress').length;
     expect(text()).toContain('scan3.pdf: getting the pages ready to read…');
     expect(text()).toContain('Reading this upload stopped. Tell your admin.');
-    expect(text()).toContain('old.pdf: reading: 12 of 40 pages done');
+    expect(text()).toContain('old.pdf: reading: 12 of 40 tickets done');
 
     replies['GET /api/progress'] = {
       status: 200,
@@ -808,7 +856,9 @@ describe('the upload page', () => {
   it('has no choice for other tickets: Tally finds them itself (D76)', async () => {
     await open('/');
     expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(2);
-    expect(text()).toContain("Tickets that are not Tally's are found by themselves");
+    // The scanning rule is on the page (D77).
+    expect(text()).toContain('Any other ticket goes on a page of its own');
+    expect(text()).toContain('Never put a Tally ticket and another ticket on the same page');
     await chooseAndSend(pdf('a.pdf'));
     await FakeXhr.all[0]!.respond(200);
     expect(confirms()[0]!.body).not.toHaveProperty('freeForm');
@@ -1066,6 +1116,16 @@ describe('closing a month', () => {
     expect(document.body.textContent).toContain(
       'Some tickets are still being read. Try again when reading has finished.',
     );
+  });
+
+  it('warns before closing while scanned pages were not read (D77)', async () => {
+    replies['GET /api/progress'] = {
+      status: 200,
+      body: [upload({ tickets: counts({ verified: 3 }), mixedPages: [2], failedPages: [5] })],
+    };
+    await open('/months/m-nov');
+    await click('Close month');
+    expect(document.body.textContent).toContain('2 scanned pages could not be read');
   });
 
   it('downloads the final Excel and PDFs first, ticked by default (Q15)', async () => {

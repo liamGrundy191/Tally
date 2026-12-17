@@ -11,7 +11,7 @@ import { Storage } from '../src/storage.ts';
 import { Splitter } from '../src/uploads/splitter.ts';
 import { createAdmin } from '../src/users/create-admin.ts';
 import { Browser } from './helpers/browser.ts';
-import { sheetsPdf, slipsPdf, withOtherTicket } from './helpers/slips.ts';
+import { mixedPagePdf, sheetsPdf, slipsPdf, withOtherTicket } from './helpers/slips.ts';
 import { testApp } from './helpers/test-app.ts';
 import { databaseUrl, testDatabase } from './helpers/test-db.ts';
 import { storageConfigured, testStorage } from './helpers/test-storage.ts';
@@ -150,6 +150,33 @@ describe.skipIf(!databaseUrl || !storageConfigured)('splitting an upload (step 2
       [10, false, 'processing'],
       [20, true, 'needs_manual_entry'],
     ]);
+  }, 60_000);
+
+  it('refuses a page with a Tally slip and another ticket: nothing on it is read (D77)', async () => {
+    const { uploadId } = await upload('mixed page.pdf', 1, mixedPagePdf);
+    await split(uploadId);
+    expect(await pagesOf(uploadId)).toEqual([]);
+    expect(await prisma.upload.findUnique({ where: { id: uploadId } })).toMatchObject({
+      s3KeyOriginal: null,
+      failedPages: [],
+      mixedPages: [0],
+    });
+    // The ink beside the slip is noted, for tuning later.
+    const { inkMm2 } = await prisma.upload.findUniqueOrThrow({ where: { id: uploadId } });
+    expect(inkMm2[0]).toBeGreaterThan(100);
+    expect((await files.keys()).filter((k) => k.startsWith(`pages/${uploadId}/`))).toEqual([]);
+    expect(await readJobs(uploadId)).toBe(1);
+    const progress = (await owner.send('GET', '/api/progress')).body as {
+      id: string;
+      mixedPages: number[];
+    }[];
+    expect(progress.find((u) => u.id === uploadId)?.mixedPages).toEqual([0]);
+    // Once the person has added the new scan, the notice goes.
+    expect((await owner.send('POST', `/api/progress/${uploadId}/rescanned`)).status).toBe(204);
+    expect(await prisma.upload.findUnique({ where: { id: uploadId } })).toMatchObject({
+      mixedPages: [],
+    });
+    expect((await owner.send('POST', '/api/progress/not-an-id/rescanned')).status).toBe(404);
   }, 60_000);
 
   it('makes a file of another ticket alone into one ticket to type in (D76)', async () => {
