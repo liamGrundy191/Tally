@@ -548,6 +548,45 @@ function clearEdgeLines(img: Grey) {
     if (x < band(width) || x >= width - band(width)) clear(x, width, height);
 }
 
+/**
+ * What on the page is more than bare paper, from the scan as it is: 0 where there is ink or
+ * coloured paper, 255 elsewhere; and the page's brightness, for telling a printed marker from
+ * a faint mark. The contrast stretch used to find markers hides both a sticky note and thin pen
+ * beside darker slips, so a page's other ticket went unnoticed (D77, found in a stress test).
+ */
+async function inkMap(image: Buffer, width: number, height: number) {
+  const { data, info } = await sharp(image)
+    .rotate()
+    .flatten({ background: '#ffffff' })
+    .removeAlpha()
+    .toColourspace('srgb')
+    .resize({ width, height, fit: 'fill' })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const ch = info.channels;
+  const lum = new Uint8Array(width * height);
+  const chroma = new Uint8Array(width * height);
+  for (let i = 0; i < lum.length; i++) {
+    const [r, g, b] = [data[i * ch]!, data[i * ch + 1]!, data[i * ch + 2]!];
+    lum[i] = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+    chroma[i] = Math.max(r, g, b) - Math.min(r, g, b);
+  }
+  // The paper: brighter than 9 pixels in 10, whatever the scanner's or the light's white.
+  const counts = new Array<number>(256).fill(0);
+  for (const l of lum) counts[l]!++;
+  let paper = 0;
+  for (let below = 0; below + counts[paper]! < lum.length * 0.9; paper++) below += counts[paper]!;
+  const ink = new Uint8Array(lum.length);
+  for (let i = 0; i < lum.length; i++)
+    ink[i] = lum[i]! < INK_DARKNESS * paper || chroma[i]! > INK_CHROMA ? 0 : 255;
+  return { ink: { data: ink, width, height } as Grey, lum, paper };
+}
+/** Ink: darker than this share of the paper's brightness, or this coloured (0–255). */
+const INK_DARKNESS = 0.75;
+const INK_CHROMA = 40;
+/** A printed marker is this dark against the paper; the faint marks of a page's back are not. */
+const MARKER_DARKNESS = 0.6;
+
 /** The page with the given slips and their margin whited out: what is left to type in (D76). */
 async function remainder(image: Buffer, detect: Grey, slips: Homography[]) {
   const { data, info } = await sharp(image)
@@ -577,7 +616,17 @@ async function remainder(image: Buffer, detect: Grey, slips: Homography[]) {
 export async function splitSlips(image: Buffer): Promise<SplitPage> {
   const detect = await toGrey(image, DETECT_PX, true);
   clearEdgeLines(detect);
-  let pool = darkBlobs(detect);
+  const { ink, lum, paper } = await inkMap(image, detect.width, detect.height);
+  clearEdgeLines(ink);
+  // Marks the stretch made dark from almost nothing (the back of a two-sided scan, showing
+  // through) are not markers: that page would be read as slips a second time.
+  const markers = () =>
+    darkBlobs(detect).filter(
+      (b) =>
+        lum[Math.round(b.centre.y) * detect.width + Math.round(b.centre.x)]! <
+        MARKER_DARKNESS * paper,
+    );
+  let pool = markers();
   const found: Homography[] = []; // slip millimetres → detect pixels
   const longSides: number[] = [];
   const take = (q: Quad) => {
@@ -605,10 +654,10 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
   // No slip, or one slip known only from three markers (a phone photo at an angle can look like
   // that): the page as it is, as before. Reading finds one slip in it with wider limits.
   if (found.length === 0 || (quads === 0 && found.length === 1)) {
-    const one = findMarkerQuad(darkBlobs(detect), detect);
+    const one = findMarkerQuad(markers(), detect);
     if (one) {
       const h = orient(one.points, detect);
-      const inkMm2 = inkOutside(detect, [h], longSide(one.points));
+      const inkMm2 = inkOutside(ink, [h], longSide(one.points));
       if (inkMm2 <= MIN_REMAINDER_INK_MM2)
         return { images: [image], check: false, other: null, inkMm2 };
       // Ink beside that slip (several slips photographed at an angle, or another ticket): a
@@ -619,7 +668,7 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
     if (found.length === 0) return { images: [], check: false, other: image, inkMm2: null };
     // A slip known from three markers alone is read whole and flagged; with ink beside it, it is
     // cut out like any slip below and what is left is typed in (D76).
-    const inkMm2 = inkOutside(detect, found, longSides[0]!);
+    const inkMm2 = inkOutside(ink, found, longSides[0]!);
     if (inkMm2 <= MIN_REMAINDER_INK_MM2)
       return { images: [image], check: false, other: null, inkMm2 };
   }
@@ -682,7 +731,7 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
 
   // What is left once the slips found are whited out: ink there is something not yet read.
   const frameLong = longSides.reduce((a, b) => a + b) / longSides.length;
-  const inkMm2 = inkOutside(detect, slips, frameLong);
+  const inkMm2 = inkOutside(ink, slips, frameLong);
   if (inkMm2 > MIN_REMAINDER_INK_MM2) {
     return { images: out, check: true, other: await remainder(image, detect, slips), inkMm2 };
   }

@@ -386,6 +386,33 @@ describe('Tally tickets and other tickets told apart (D76)', { timeout: 120_000 
     expect(split.images).toHaveLength(1);
   });
 
+  it('notices a sticky note beside two slips: its paper and thin pen count as ink (D77)', async () => {
+    const note = `<svg xmlns="http://www.w3.org/2000/svg" width="${px(50)}" height="${px(50)}">
+      <rect width="100%" height="100%" fill="#fff59d"/>
+      <text x="${px(5)}" y="${px(20)}" font-size="${px(6)}" font-family="sans-serif" fill="#3949ab">Noa 7-15</text>
+    </svg>`;
+    const slips = [await written(slip), await written(slip)];
+    const split = await splitSlips(
+      await page(slips, { extra: [{ input: Buffer.from(note), left: px(40), top: px(200) }] }),
+    );
+    // Before D77 the contrast stretch, set by the slips' markers, hid the note: about 30 mm².
+    expect(split.inkMm2).toBeGreaterThan(1000);
+    expect(split.other).not.toBeNull();
+  });
+
+  it('never reads the back of a two-sided scan, where the slips show through faintly', async () => {
+    const front = await page([await written(slip), await written(slip), await written(slip)]);
+    // Mirrored and faint: the darkest mark is 10 grey levels under the paper.
+    const back = await sharp(front)
+      .flop()
+      .linear(10 / 255, 245)
+      .png()
+      .toBuffer();
+    const split = await splitSlips(back);
+    expect(split.images).toEqual([]);
+    expect(split.other).toEqual(back);
+  });
+
   it('types in another ticket beside a slip known from three markers, and reads the slip', async () => {
     const torn = await written(await withoutMarkers(['topRight']));
     const card = `<svg xmlns="http://www.w3.org/2000/svg" width="${A4.width}" height="${A4.height}">
