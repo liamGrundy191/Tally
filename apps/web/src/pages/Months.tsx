@@ -114,13 +114,15 @@ export function UploadsProgress() {
       )}
       <List dense disablePadding>
         {lines.map((u) => {
-          const read = Object.values(u.tickets).reduce((a, b) => a + b, 0) - u.tickets.processing;
+          // Tickets, not pages: a page holds up to 4 Tally tickets (D71).
+          const all = Object.values(u.tickets).reduce((a, b) => a + b, 0);
+          const read = all - u.tickets.processing;
           const state = stuck(u)
             ? 'Reading this upload stopped. Tell your admin.'
             : u.splitting
               ? 'getting the pages ready to read…'
               : unfinished(u)
-                ? `reading: ${read} of ${plural(u.pages ?? 0, 'page')} done.`
+                ? `reading: ${read} of ${plural(all, 'ticket')} done.`
                 : 'read.';
           const failed = u.failedPages.length
             ? `${plural(u.failedPages.length, 'page')} could not be opened: scan them again.`
@@ -454,14 +456,17 @@ function TicketRows(props: {
         >
           Open
         </Button>
-        <Button
-          size="small"
-          color="error"
-          onClick={() => props.onRemove(t)}
-          aria-label={`Remove ${name}, ${dayOf(t.shiftDate)}`}
-        >
-          Remove
-        </Button>
+        {/* Removing a typed-in ticket removes all its shifts (D68): only in its form. */}
+        {!t.freeForm && (
+          <Button
+            size="small"
+            color="error"
+            onClick={() => props.onRemove(t)}
+            aria-label={`Remove ${name}, ${dayOf(t.shiftDate)}`}
+          >
+            Remove
+          </Button>
+        )}
       </TableCell>
     </TableRow>
   ));

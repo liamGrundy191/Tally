@@ -406,6 +406,26 @@ describe('the month page', () => {
     expect(url()).toBe('/months/m-nov/check/t1');
   });
 
+  it('offers no Remove on a typed-in shift: in its form, not all its shifts at once (D68)', async () => {
+    replies['GET /api/months/m-nov'] = {
+      status: 200,
+      body: {
+        ...SMALL,
+        workplaces: [
+          {
+            groupId: 'g1',
+            name: 'עינב',
+            rows: [{ name: 'Yael', tickets: [ticket('t1', { freeForm: true })] }],
+            unnamed: [],
+          },
+        ],
+      },
+    };
+    await open('/months/m-nov');
+    expect(container.querySelector('[aria-label="Open Yael, 10/11/26"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Remove Yael, 10/11/26"]')).toBeNull();
+  });
+
   it('removes a ticket after asking, naming the version shown', async () => {
     replies['GET /api/months/m-nov'] = { status: 200, body: SMALL };
     replies['POST /api/tickets/t1/exclude'] = {
@@ -435,7 +455,7 @@ describe('live progress', () => {
     replies['GET /api/months'] = { status: 200, body: [] };
     replies['GET /api/progress'] = { status: 200, body: [upload({ filename: 'סריקה.pdf' })] };
     await open('/');
-    expect(text()).toContain('סריקה.pdf: reading: 12 of 40 pages done');
+    expect(text()).toContain('סריקה.pdf: reading: 12 of 40 tickets done');
     const opened = calls.filter((c) => c.path === '/api/progress').length;
     const asked = () => calls.filter((c) => c.path === '/api/progress').length - opened;
     await act(async () => vi.advanceTimersByTime(3000));
@@ -490,7 +510,7 @@ describe('live progress', () => {
     const opened = calls.filter((c) => c.path === '/api/progress').length;
     expect(text()).toContain('scan3.pdf: getting the pages ready to read…');
     expect(text()).toContain('Reading this upload stopped. Tell your admin.');
-    expect(text()).toContain('old.pdf: reading: 12 of 40 pages done');
+    expect(text()).toContain('old.pdf: reading: 12 of 40 tickets done');
 
     replies['GET /api/progress'] = {
       status: 200,

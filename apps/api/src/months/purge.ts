@@ -82,8 +82,12 @@ export class Purger {
             : `${waiting} tickets still need review. Review or remove them before closing the month.`,
         );
       }
-      // A ticket being read has no month yet, and may be dated in this one.
-      if ((await tx.ticket.count({ where: { status: 'processing' } })) > 0) {
+      // A ticket being read has no month yet, and may be dated in this one; so may the pages of an
+      // upload not yet split, which have no ticket at all.
+      const reading =
+        (await tx.ticket.count({ where: { status: 'processing' } })) +
+        (await tx.upload.count({ where: { s3KeyOriginal: { not: null } } }));
+      if (reading > 0) {
         throw new ConflictException(
           'Some tickets are still being read. Try again when reading has finished.',
         );

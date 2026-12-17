@@ -281,7 +281,7 @@ export class TicketsService {
       const t = await this.locked(tx, id, body.version, line.target?.id);
       if (t.freeForm) throw new BadRequestException(OTHER_TICKET);
       return this.apply(tx, userId, t, body.version, line, body.rate57, false);
-    });
+    }, LONG);
     for (const m of months) await this.organiser.organise(m);
     return this.get(id);
   }
@@ -646,7 +646,7 @@ export class TicketsService {
       const t = await this.locked(tx, id, version);
       await this.excludeOne(tx, userId, t, version);
       return t.monthId;
-    });
+    }, LONG);
     if (monthId) await this.organiser.organise(monthId);
   }
 
@@ -769,7 +769,7 @@ export class TicketsService {
         after: { status: 'processing' },
       });
       return t.monthId;
-    });
+    }, LONG);
     // Its duplicate questions went with it: the other tickets may be verified again.
     if (monthId) await this.organiser.organise(monthId);
   }
