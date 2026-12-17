@@ -555,6 +555,11 @@ No "Other tickets" choice: a Tally slip is read; a page with none, or what is le
 Done when: tests show that a slip with three markers is read, one with two is typed in, another ticket with one or two marker-like blots is typed in and never read, slips with their top markers cut by up to half (also against the scanner's edge line) are read, and a split restarted after a crash never doubles a ticket to type in.
 Liam checks: on the laptop, upload a mixed pile with Cheaper; the Tally slips are read and the other tickets wait under "in no month yet" to be typed in.
 
+**T5.4 No mixed pages** (D77)
+Tally tickets go up to 4 to a page and every other ticket on a page of its own; a page where a Tally slip is found beside anything else is refused, nothing on it read, and the upload names the page to scan again. Detection is unchanged; the ink beside each page's slips is noted to tune it later.
+Done when: tests show that a page with a slip and another ticket makes no ticket and is named as refused, and that the rule and the refused page show on the Upload page.
+Liam checks: on the laptop, upload a page with a Tally ticket and a sticky note; it is refused by page number and nothing on it is read; the father understands the rule on the Upload page.
+
 ---
 
 ## 14. Open items

@@ -85,20 +85,31 @@ function DeleteWarning({ m }: { m: MonthSummary }) {
   );
 }
 
+/** "Page 3 was", "Pages 2 and 5 were": pages counted from 1, as the person sees them. */
+function pageList(pages: number[]) {
+  const n = pages.map((p) => p + 1);
+  if (n.length === 1) return `Page ${n[0]} was`;
+  return `Pages ${n.slice(0, -1).join(', ')} and ${n.at(-1)} were`;
+}
+
 /** One line per upload still being read, under a heading; the finished ones as one count. */
 export function UploadsProgress() {
   const progress = useProgress();
   if (progress.error)
     return <ErrorMessage message={progress.error.message} retry={() => void progress.refetch()} />;
   const uploads = progress.data ?? [];
-  const done = uploads.filter((u) => !unfinished(u) && !stuck(u)).length;
-  const lines = uploads.filter((u) => unfinished(u) || stuck(u) || u.failedPages.length > 0);
+  const done = uploads.filter(
+    (u) => !unfinished(u) && !stuck(u) && !u.failedPages.length && !u.mixedPages.length,
+  ).length;
+  const lines = uploads.filter(
+    (u) => unfinished(u) || stuck(u) || u.failedPages.length > 0 || u.mixedPages.length > 0,
+  );
   if (uploads.length === 0) return null;
   return (
     <Box sx={{ mt: 1 }}>
       {lines.length > 0 && (
         <Typography component="h2" sx={{ fontWeight: 700, fontSize: '1.05rem' }}>
-          Being read now
+          Your uploads
         </Typography>
       )}
       <List dense disablePadding>
@@ -110,15 +121,24 @@ export function UploadsProgress() {
               ? 'getting the pages ready to read…'
               : unfinished(u)
                 ? `reading: ${read} of ${plural(u.pages ?? 0, 'page')} done.`
-                : '';
+                : 'read.';
           const failed = u.failedPages.length
             ? `${plural(u.failedPages.length, 'page')} could not be opened: scan them again.`
             : '';
           return (
-            <ListItem key={u.id} disableGutters>
+            <ListItem key={u.id} disableGutters sx={{ display: 'block' }}>
               <Typography>
                 <bdi>{u.filename}</bdi>: {[state, failed].filter(Boolean).join(' ')}
               </Typography>
+              {u.mixedPages.length > 0 && (
+                <Alert severity="warning" sx={{ mt: 0.5 }}>
+                  {pageList(u.mixedPages)} not read: Tally found a Tally ticket and something else
+                  on the same page, such as another ticket or a damaged Tally ticket. Scan the Tally
+                  tickets again on their own, and put the other or damaged ticket on a page of its
+                  own: it will wait for you to type it in. Once the new scan is added, nothing more
+                  is needed here.
+                </Alert>
+              )}
             </ListItem>
           );
         })}
@@ -579,6 +599,11 @@ export function Month() {
   const [closing, setClosing] = useState(false);
   const [typed, setTyped] = useState('');
   const [fresh, setFresh] = useState(true);
+  // Pages not read belong to no month yet, so any of them may be this month's hours (D77).
+  const unread = (useProgress().data ?? []).reduce(
+    (n, u) => n + u.mixedPages.length + u.failedPages.length,
+    0,
+  );
   // Close (Liam, Q15): with the box ticked, the final files are downloaded first, and the month is
   // closed only if both arrived, so the files kept are the month as it is closed.
   const close = useMutation({
@@ -860,6 +885,12 @@ export function Month() {
           {needReview(m.tickets) > 0 && (
             <Alert severity="warning" sx={{ my: 1 }}>
               {plural(needReview(m.tickets), 'ticket')} still to check: check or remove them first.
+            </Alert>
+          )}
+          {unread > 0 && (
+            <Alert severity="warning" sx={{ my: 1 }}>
+              {plural(unread, 'scanned page')} could not be read (see Add tickets). If any is from
+              this month, scan it again and check it before closing.
             </Alert>
           )}
           <FormControlLabel

@@ -83,6 +83,8 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
   it('keeps a page with one slip as one slip', async () => {
     const split = await splitSlips(await page([await written(slip)]));
     expect(await flagsOf(split)).toEqual([[]]);
+    // The ink left beside it is measured, as a note for tuning (D77): a clean page has next to none.
+    expect(split.inkMm2).toBeLessThan(10);
   });
 
   it('cuts out a slip that lost a corner marker, in its place top to bottom, and flags it', async () => {
@@ -122,6 +124,7 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     expect(split.check).toBe(true);
     expect(await flagsOf(split)).toEqual([['MARKERS_NOT_FOUND'], ['MARKERS_NOT_FOUND']]);
     expect(split.other).not.toBeNull();
+    expect(split.inkMm2).toBeGreaterThan(100);
   });
 
   it('sends every image of a page with slips stacked deep over each other to a person', async () => {
@@ -248,7 +251,12 @@ describe('several slips on one page (D71)', { timeout: 120_000 }, () => {
     const blank = await sharp({ create: { ...A4, channels: 3, background: '#ffffff' } })
       .jpeg()
       .toBuffer();
-    expect(await splitSlips(blank)).toEqual({ images: [], check: false, other: blank });
+    expect(await splitSlips(blank)).toEqual({
+      images: [],
+      check: false,
+      other: blank,
+      inkMm2: null,
+    });
   });
 });
 
@@ -322,6 +330,7 @@ describe('Tally tickets and other tickets told apart (D76)', { timeout: 120_000 
         images: [],
         check: false,
         other: scan,
+        inkMm2: null,
       });
     }
   });

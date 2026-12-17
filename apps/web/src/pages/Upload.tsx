@@ -294,11 +294,15 @@ export function Upload() {
             <FormControlLabel key={value} value={value} control={<Radio />} label={label} />
           ))}
         </RadioGroup>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-          Prices are estimates. A scanned page can hold up to {SLIPS_A_PAGE} tickets. Tickets that
-          are not Tally's are found by themselves: they are not read, cost nothing, and wait for you
-          to type them in.
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Prices are estimates.
         </Typography>
+        <Alert severity="info" sx={{ mb: 3 }}>
+          <strong>Scanning:</strong> Tally tickets go up to {SLIPS_A_PAGE} to a page, not
+          overlapping. Any other ticket goes on a page of its own: it is not read, costs nothing,
+          and waits for you to type it in. Never put a Tally ticket and another ticket on the same
+          page: that page is not read at all, and you will be asked to scan it again.
+        </Alert>
 
         <Typography component="h2" sx={{ ...heading, mb: 1 }}>
           2. Choose the scans

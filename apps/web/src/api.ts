@@ -150,6 +150,8 @@ export interface UploadProgress {
   pages: number | null;
   splitting: boolean;
   failedPages: number[];
+  /** Pages with a Tally slip and something else together: refused, to scan again (D77). */
+  mixedPages: number[];
   tickets: Counts;
 }
 

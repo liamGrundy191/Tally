@@ -158,6 +158,11 @@ model Upload {
   pageCount        Int?
   /// Pages that could not be turned into an image, even after retries: scan them again.
   failedPages      Int[]
+  /// Pages holding a Tally slip and something else together: refused, nothing on them read (D77).
+  mixedPages       Int[]     @default([])
+  /// Ink (mm²) left beside the slips of each page, -1 where none was measured: a note for tuning
+  /// what counts as something else on a page (D77). Never shown.
+  inkMm2           Int[]     @default([])
   /// Read straight away, or through the batch service at half the price (D26, D43).
   speed            ReadSpeed @default(batch)
   /// Sent as other tickets (D68), before Tally told them apart itself (D76): no page is read.

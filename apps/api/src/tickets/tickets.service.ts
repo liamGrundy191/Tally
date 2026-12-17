@@ -259,6 +259,7 @@ export class TicketsService {
         pages: u.pageCount,
         splitting: u.s3KeyOriginal !== null,
         failedPages: u.failedPages,
+        mixedPages: u.mixedPages,
         tickets: Object.fromEntries(
           Object.values(TicketStatus).map((s) => [
             s,

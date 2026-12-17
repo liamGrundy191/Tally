@@ -542,6 +542,21 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       expect(await prisma.upload.count({ where: { id: recent } })).toBe(1);
     });
 
+    it('keeps an upload whose pages were refused for 45 days: its notice says to rescan (D77)', async () => {
+      const refused = await upload('refused.pdf');
+      const at = (days: number) =>
+        prisma.upload.update({
+          where: { id: refused },
+          data: { mixedPages: [0], createdAt: new Date(Date.now() - days * 24 * 3600_000) },
+        });
+      await at(8);
+      await purger.check();
+      expect(await prisma.upload.count({ where: { id: refused } })).toBe(1);
+      await at(46);
+      await purger.check();
+      expect(await prisma.upload.count({ where: { id: refused } })).toBe(0);
+    });
+
     it('deletes nothing early when only one of the two clocks says it is time', async () => {
       const u = await upload('future.pdf');
       const m = await seed(2030, 1, 'חוות עתיד'); // deleted from 1 April 2030

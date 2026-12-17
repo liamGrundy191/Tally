@@ -511,6 +511,11 @@ export interface SplitPage {
   check: boolean;
   /** What is not a Tally slip found (D76): never read, a person types it in from this image. */
   other: Buffer | null;
+  /**
+   * Dark area (mm²) left outside the slips found, when a slip was found; kept as a note to tune
+   * MIN_REMAINDER_INK_MM2 after the first real months (D77).
+   */
+  inkMm2: number | null;
 }
 
 /** An image stored with this ending is from a page a person must check: see SplitPage. */
@@ -603,18 +608,20 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
     const one = findMarkerQuad(darkBlobs(detect), detect);
     if (one) {
       const h = orient(one.points, detect);
-      if (inkOutside(detect, [h], longSide(one.points)) <= MIN_REMAINDER_INK_MM2)
-        return { images: [image], check: false, other: null };
+      const inkMm2 = inkOutside(detect, [h], longSide(one.points));
+      if (inkMm2 <= MIN_REMAINDER_INK_MM2)
+        return { images: [image], check: false, other: null, inkMm2 };
       // Ink beside that slip (several slips photographed at an angle, or another ticket): a
       // person checks the slip, and types in what is left (D76).
-      return { images: [image], check: true, other: await remainder(image, detect, [h]) };
+      return { images: [image], check: true, other: await remainder(image, detect, [h]), inkMm2 };
     }
     // With no slip at all the page is not a Tally ticket (D76).
-    if (found.length === 0) return { images: [], check: false, other: image };
+    if (found.length === 0) return { images: [], check: false, other: image, inkMm2: null };
     // A slip known from three markers alone is read whole and flagged; with ink beside it, it is
     // cut out like any slip below and what is left is typed in (D76).
-    if (inkOutside(detect, found, longSides[0]!) <= MIN_REMAINDER_INK_MM2)
-      return { images: [image], check: false, other: null };
+    const inkMm2 = inkOutside(detect, found, longSides[0]!);
+    if (inkMm2 <= MIN_REMAINDER_INK_MM2)
+      return { images: [image], check: false, other: null, inkMm2 };
   }
 
   const { data, info } = await sharp(image)
@@ -675,8 +682,9 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
 
   // What is left once the slips found are whited out: ink there is something not yet read.
   const frameLong = longSides.reduce((a, b) => a + b) / longSides.length;
-  if (inkOutside(detect, slips, frameLong) > MIN_REMAINDER_INK_MM2) {
-    return { images: out, check: true, other: await remainder(image, detect, slips) };
+  const inkMm2 = inkOutside(detect, slips, frameLong);
+  if (inkMm2 > MIN_REMAINDER_INK_MM2) {
+    return { images: out, check: true, other: await remainder(image, detect, slips), inkMm2 };
   }
-  return { images: out, check: false, other: null };
+  return { images: out, check: false, other: null, inkMm2 };
 }

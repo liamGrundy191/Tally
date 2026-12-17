@@ -787,3 +787,14 @@ The first real month's scans mixed Tally slips with other kinds of ticket, and t
 - **Rare the other way:** another ticket with three marker-sized blots lined up exactly like a slip's markers is read (about 10 cents), always flagged for a person, never verified by itself.
 - **Left out for now (Liam):** a "this is a Tally ticket, read it" button on a ticket to type in. Added if Tally slips are often missed.
 - Tested on synthetic pages and on a real 9-page scan of the trial month (no real image stored): 24 slips on 8 pages read, many with a cut-off corner; the one foreign time card kept to type in.
+
+## D77 · T5.4 · No mixed pages: Tally tickets apart from other tickets (Liam)
+
+D76 read a page's Tally slips and kept what was left beside them to type in. A page holding a Tally slip and other tickets was therefore half read and half typed, and hours on a small other ticket that left little ink could be missed. Liam chose one rule a person can follow: Tally tickets together, up to 4 to a page, and every other ticket on a page of its own.
+
+- **A mixed page is refused:** where a Tally slip is found and ink is left beside it, nothing on the page is read or kept, and the Upload and Months pages name the page to scan again. Nothing is paid for it. Replaces D76's "what is left beside the slips is typed in" and D71's "check every slip of that page".
+- **Detection is unchanged** (Liam: a change in sensitivity felt risky now): a page counts as mixed when more than 100 mm² of ink is left outside the slips and a 5 mm margin around them. Ink on the Tally slip's own paper, outside its corner markers, is part of the slip. The ink beside each page's slips is noted on its upload (`inkMm2`, never shown), so after the first real months the threshold can be set from real numbers. Too sensitive only costs a rescan; never a wrong number.
+- **Still possible:** an other ticket that leaves under 100 mm² of ink beside a Tally slip (a near-empty sticky note) is not noticed. The rule on the Upload page is the guard.
+- **Rejected: a cropping tool** for the person to cut each ticket out of a page. More to learn and more to get wrong than scanning apart, which the agency already did by hand during the trial.
+- **One ticket per page for everything** was weighed and rejected: Tally tickets four to a page save most of the scanning time, and are already found safely (D71).
+- **A refused page cannot be forgotten quietly** (from the code review): the message also names a damaged Tally ticket as a cause, since a slip whose markers are not found counts as something else; an upload with pages not read is not counted as fully read; closing a month warns while any scanned page was not read; and an upload whose every page was refused is kept 45 days, not a week, since its notice is all that says to rescan.
