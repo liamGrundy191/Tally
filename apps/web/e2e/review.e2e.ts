@@ -76,14 +76,14 @@ test('reviews the three fixture tickets and answers a workplace question, keyboa
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
 
-  // 3. Not read at all, so in no month yet: from the months page's "Add the date". Typed in, the same worker
+  // 3. Not read at all, so in no month yet: from the months page's "Check it". Typed in, the same worker
   // and day as the first, the place spelt apart.
   await expect(page.getByText('Nothing left to check.')).toBeVisible();
   await tabTo(page, 'Months');
   await page.keyboard.press('Enter');
   // Tabbing starts once the note has loaded, as a person waits for the page.
   await expect(page.getByRole('note')).toBeVisible();
-  await tabTo(page, 'Add the date');
+  await tabTo(page, 'Check it');
   await page.keyboard.press('Enter');
   await expect(page.getByText('Could not read this ticket. Please type it in.')).toBeVisible();
   await expect(page.locator('#f-firstName')).toBeFocused();

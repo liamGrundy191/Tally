@@ -11,7 +11,7 @@ import { ReadingConfig } from '../src/reading/config.ts';
 import { createAdmin } from '../src/users/create-admin.ts';
 import { startWorker } from '../src/worker.ts';
 import { Browser } from './helpers/browser.ts';
-import { slipsPdf } from './helpers/slips.ts';
+import { slipsPdf, withOtherTicket } from './helpers/slips.ts';
 import { testApp } from './helpers/test-app.ts';
 import { databaseUrl, testDatabase } from './helpers/test-db.ts';
 import { storageConfigured, testStorage } from './helpers/test-storage.ts';
@@ -155,30 +155,31 @@ describe.skipIf(!databaseUrl || !storageConfigured)('reading tickets (T1.4)', ()
     }
   });
 
-  it('never reads other tickets: each page waits to be typed in (D68)', async () => {
+  it("never reads a ticket that is not Tally's: it waits to be typed in (D68, D76)", async () => {
+    const name = 'mixed.pdf';
+    script[name] = ['clean'];
     const [{ key, url }] = (await owner.send('POST', '/api/uploads/sign', { count: 1 })).body;
-    await fetch(url, { method: 'PUT', body: await slipsPdf(2, 'other tickets.pdf') });
+    await fetch(url, { method: 'PUT', body: await withOtherTicket(await slipsPdf(1, name)) });
     const paid = answered.length;
     const done = await owner.send('POST', '/api/uploads/complete', {
-      freeForm: true,
-      files: [{ key, name: 'other tickets.pdf' }],
+      speed: 'now',
+      files: [{ key, name }],
     });
     const { uploadId } = (done.body as { uploadId: string }[])[0]!;
-    const tickets = await until(async () => {
-      const found = await prisma.ticket.findMany({ where: { uploadId } });
-      return found.length === 2 && found;
+    const [slip, other] = await until(async () => {
+      const found = await prisma.ticket.findMany({
+        where: { uploadId },
+        orderBy: { pageIndex: 'asc' },
+      });
+      return found.length === 2 && found.every((t) => t.status !== 'processing') && found;
     });
-    for (const t of tickets) {
-      expect(t).toMatchObject({ status: 'needs_manual_entry', freeForm: true, monthId: null });
-    }
-    // The upload's reading job has run and found nothing to read.
-    await until(
-      async () =>
-        (await prisma.upload.findUnique({ where: { id: uploadId } }))?.s3KeyOriginal === null,
-    );
-    await new Promise((r) => setTimeout(r, 1000));
-    expect(answered.length).toBe(paid);
-    expect(await prisma.reading.count({ where: { ticket: { uploadId } } })).toBe(0);
+    expect(slip).toMatchObject({ freeForm: false, status: 'verified' });
+    expect(other).toMatchObject({ status: 'needs_manual_entry', freeForm: true, monthId: null });
+    // Only the Tally slip was read, never the other ticket.
+    const now = answered.slice(paid);
+    expect(now.length).toBeGreaterThan(0);
+    expect(now.every((a) => a.startsWith(`${slip!.id}:`))).toBe(true);
+    expect(await prisma.reading.count({ where: { ticketId: other!.id } })).toBe(0);
   });
 
   it('without REVIEW_EVERYTHING, a ticket on the 57 list still waits for a person (D67)', async () => {

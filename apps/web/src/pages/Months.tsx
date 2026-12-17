@@ -267,7 +267,7 @@ function MonthCard({ m, label }: { m: MonthSummary; label: string }) {
   );
 }
 
-/** Tickets read without a date belong to no month yet (D45). */
+/** Tickets read without a date, and other tickets not yet typed in, belong to no month (D45, D76). */
 export function WaitingForDate() {
   const review = useWaitingCount('needs_review');
   const manual = useWaitingCount('needs_manual_entry');
@@ -296,11 +296,12 @@ export function WaitingForDate() {
       }}
     >
       <Typography sx={{ flex: 1, minWidth: 220 }}>
-        {waiting === 1 ? '1 ticket has' : `${waiting} tickets have`} no readable date yet, so
-        {waiting === 1 ? ' it is' : ' they are'} in no month.
+        {waiting === 1 ? '1 ticket is' : `${waiting} tickets are`} in no month yet: the date could
+        not be read, or {waiting === 1 ? 'it waits' : 'they wait'} for you to type{' '}
+        {waiting === 1 ? 'it' : 'them'} in.
       </Typography>
       <Button variant="outlined" component={Link} to="/review?month=none">
-        Add the {waiting === 1 ? 'date' : 'dates'}
+        Check {waiting === 1 ? 'it' : 'them'}
       </Button>
     </Box>
   );

@@ -32,19 +32,16 @@ import { api, ApiError } from '../api.ts';
 import { UploadsProgress, WhatWaits, plural } from './Months.tsx';
 import { Page } from './simple.tsx';
 
-/** How a file is taken: read at a speed, or another ticket that a person types in (D68). */
-type Speed = ReadSpeed | 'other';
 /** Estimated price per ticket, in cents: batch about 10 since prompt caching (Liam, T5.2; D65). */
 const CENTS_PER_TICKET = { batch: 10, now: 30 };
-const SPEEDS: [Speed, string][] = [
+const SPEEDS: [ReadSpeed, string][] = [
   [
     'batch',
     `Cheaper: usually ready within an hour (at most a day); about ${CENTS_PER_TICKET.batch} US cents a ticket.`,
   ],
   ['now', `Faster: ready in minutes; about ${CENTS_PER_TICKET.now} US cents a ticket.`],
-  ['other', "Other tickets, not Tally's: not read; you type each one in from its scan. Free."],
 ];
-const SPEED_NAME: Record<Speed, string> = { batch: 'Cheaper', now: 'Faster', other: 'to type in' };
+const SPEED_NAME: Record<ReadSpeed, string> = { batch: 'Cheaper', now: 'Faster' };
 /** A scanned A4 page holds at most 4 slips (a slip is a quarter of A4, D32; D71). */
 const SLIPS_A_PAGE = 4;
 const AT_ONCE = 3;
@@ -58,7 +55,7 @@ interface Item {
   id: number;
   file: File;
   /** Fixed when the file is sent; a file not yet sent follows the speed chosen. */
-  speed?: Speed;
+  speed?: ReadSpeed;
   state: State;
   percent: number;
   message?: string;
@@ -89,7 +86,7 @@ const pagesAndTickets = (pages: number) =>
 
 export function Upload() {
   const client = useQueryClient();
-  const [speed, setSpeed] = useState<Speed>('batch');
+  const [speed, setSpeed] = useState<ReadSpeed>('batch');
   const [, render] = useReducer((n: number) => n + 1, 0);
   // The items are changed in place and the page drawn again: the upload loop holds them.
   const items = useRef<Item[]>([]);
@@ -179,7 +176,7 @@ export function Upload() {
       // From here the server takes the file: Stop no longer reaches it.
       update(item, { state: 'confirming', message: undefined });
       const [result] = await api<UploadResult[]>('/api/uploads/complete', 'POST', {
-        ...(item.speed === 'other' ? { freeForm: true } : { speed: item.speed }),
+        speed: item.speed,
         files: [{ key: item.key, name: item.file.name }],
       });
       void client.invalidateQueries({ queryKey: ['progress'] });
@@ -269,14 +266,10 @@ export function Upload() {
 
   const done = items.current.filter((i) => i.state === 'done');
   const pages = done.reduce((n, i) => n + i.pages!, 0);
-  const typedIn = done.filter((i) => i.speed === 'other');
   const refusedNow = items.current.filter((i) => i.state === 'rejected' && !i.speed);
   const shown = items.current.filter((i) => !unsent(i) && !refusedNow.includes(i));
   const canStop = items.current.some(stoppable);
-  const sendLabel =
-    speed === 'other'
-      ? `Send ${files(notSent.length)} to type in yourself`
-      : `Send ${files(notSent.length)} (${SPEED_NAME[speed]})`;
+  const sendLabel = `Send ${files(notSent.length)} (${SPEED_NAME[speed]})`;
   const leaving = [
     sending &&
       'Files are still sending. If you leave now, the ones not yet sent must be added again.',
@@ -296,13 +289,15 @@ export function Upload() {
         <Typography component="h2" sx={heading}>
           1. How should Tally handle them?
         </Typography>
-        <RadioGroup value={speed} onChange={(e) => setSpeed(e.target.value as Speed)}>
+        <RadioGroup value={speed} onChange={(e) => setSpeed(e.target.value as ReadSpeed)}>
           {SPEEDS.map(([value, label]) => (
             <FormControlLabel key={value} value={value} control={<Radio />} label={label} />
           ))}
         </RadioGroup>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-          Prices are estimates. A scanned page can hold up to {SLIPS_A_PAGE} tickets.
+          Prices are estimates. A scanned page can hold up to {SLIPS_A_PAGE} tickets. Tickets that
+          are not Tally's are found by themselves: they are not read, cost nothing, and wait for you
+          to type them in.
         </Typography>
 
         <Typography component="h2" sx={{ ...heading, mb: 1 }}>
@@ -363,9 +358,8 @@ export function Upload() {
               {sendLabel}
             </Button>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-              {speed === 'other'
-                ? 'Nothing is sent until you press Send. These are not read and cost nothing.'
-                : 'Nothing is sent until you press Send. After that, Stop works only while a file is still sending. Once a file says Sent, Tally reads it and the reading is paid.'}
+              Nothing is sent until you press Send. After that, Stop works only while a file is
+              still sending. Once a file says Sent, Tally reads it and the reading is paid.
             </Typography>
           </Box>
         )}
@@ -395,27 +389,13 @@ export function Upload() {
               severity="success"
               sx={{ mt: 2 }}
               action={
-                <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-                  {typedIn.length > 0 && (
-                    // Other tickets wait outside any month until typed in (D68).
-                    <Button color="inherit" component={Link} to="/review">
-                      Type them in now
-                    </Button>
-                  )}
-                  {typedIn.length < done.length && (
-                    <Button color="inherit" component={Link} to="/months">
-                      See your months
-                    </Button>
-                  )}
-                </Box>
+                <Button color="inherit" component={Link} to="/months">
+                  See your months
+                </Button>
               }
             >
-              {files(done.length)} sent: {pagesAndTickets(pages)}.
-              {typedIn.length === done.length
-                ? ' Type them in on the check screen: you can leave this page.'
-                : typedIn.length > 0
-                  ? ' Tally is reading the scans; the other tickets wait for you to type them in. You can leave this page.'
-                  : ' Tally is reading them: you can leave this page.'}
+              {files(done.length)} sent: {pagesAndTickets(pages)}. Tally is reading them, and any
+              ticket that is not Tally's waits for you to type it in. You can leave this page.
             </Alert>
           )}
           <List>
@@ -509,7 +489,7 @@ function ChosenList({ list, remove }: { list: Item[]; remove: (i: Item) => void 
 
 /** A sent file's state, with the speed it went at: changing the speed later never changes it. */
 function describe(i: Item) {
-  const speed = i.speed && i.speed !== 'other' ? ` (${SPEED_NAME[i.speed]})` : '';
+  const speed = i.speed ? ` (${SPEED_NAME[i.speed]})` : '';
   switch (i.state) {
     case 'waiting':
       return `Waiting${speed}`;
@@ -518,9 +498,7 @@ function describe(i: Item) {
     case 'confirming':
       return `Receiving the file…${speed}`;
     case 'done':
-      return i.speed === 'other'
-        ? `Sent: ${plural(i.pages!, 'page')} to type in yourself.`
-        : `Sent${speed}: ${pagesAndTickets(i.pages!)}. Tally is reading it.`;
+      return `Sent${speed}: ${pagesAndTickets(i.pages!)}. Tally is reading it.`;
     case 'failed':
       return `Not sent. ${i.message}`;
     case 'duplicate':

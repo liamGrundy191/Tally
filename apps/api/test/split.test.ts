@@ -3,6 +3,7 @@
 // worker, so each test controls exactly what has happened before.
 import type { INestApplication } from '@nestjs/common';
 import type { UploadResult } from '@tally/shared';
+import { PDFDocument } from 'pdf-lib';
 import { PgBoss } from 'pg-boss';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { READ_UPLOAD } from '../src/queue.ts';
@@ -10,7 +11,7 @@ import { Storage } from '../src/storage.ts';
 import { Splitter } from '../src/uploads/splitter.ts';
 import { createAdmin } from '../src/users/create-admin.ts';
 import { Browser } from './helpers/browser.ts';
-import { sheetsPdf, slipsPdf } from './helpers/slips.ts';
+import { sheetsPdf, slipsPdf, withOtherTicket } from './helpers/slips.ts';
 import { testApp } from './helpers/test-app.ts';
 import { databaseUrl, testDatabase } from './helpers/test-db.ts';
 import { storageConfigured, testStorage } from './helpers/test-storage.ts';
@@ -128,6 +129,39 @@ describe.skipIf(!databaseUrl || !storageConfigured)('splitting an upload (step 2
       expect(await storage.get(t.s3KeyPage), t.s3KeyPage).not.toBeNull();
     }
   }, 60_000);
+
+  it('leaves a page that is not a Tally ticket to be typed in, also after a crash (D76)', async () => {
+    const mixed = async (pages: number, name: string) =>
+      withOtherTicket(await slipsPdf(pages, name));
+    const { uploadId } = await upload('mixed.pdf', 2, mixed);
+    // The first run stored page 3, the other ticket, then the worker died.
+    const s3KeyPage = `pages/${uploadId}/2-0.jpg`;
+    await storage.put(s3KeyPage, Buffer.from('x'), 'image/jpeg');
+    await prisma.ticket.create({
+      data: { uploadId, pageIndex: 20, s3KeyPage, freeForm: true, status: 'needs_manual_entry' },
+    });
+    await split(uploadId);
+    const tickets = await prisma.ticket.findMany({
+      where: { uploadId },
+      orderBy: { pageIndex: 'asc' },
+    });
+    expect(tickets.map((t) => [t.pageIndex, t.freeForm, t.status])).toEqual([
+      [0, false, 'processing'],
+      [10, false, 'processing'],
+      [20, true, 'needs_manual_entry'],
+    ]);
+  }, 60_000);
+
+  it('makes a file of another ticket alone into one ticket to type in (D76)', async () => {
+    const { uploadId } = await upload('other only.pdf', 1, async () =>
+      withOtherTicket(await (await PDFDocument.create()).save({ addDefaultPage: false })),
+    );
+    await split(uploadId);
+    const tickets = await prisma.ticket.findMany({ where: { uploadId } });
+    expect(tickets.map((t) => [t.pageIndex, t.freeForm, t.status])).toEqual([
+      [0, true, 'needs_manual_entry'],
+    ]);
+  });
 
   it('does not lose the other pages when one fails, and records it on the last attempt', async () => {
     const { uploadId } = await upload('flaky.pdf', 3);

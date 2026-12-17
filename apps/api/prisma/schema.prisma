@@ -160,7 +160,7 @@ model Upload {
   failedPages      Int[]
   /// Read straight away, or through the batch service at half the price (D26, D43).
   speed            ReadSpeed @default(batch)
-  /// Other tickets (not Tally's): never read; a person types each one from its scan (D68).
+  /// Sent as other tickets (D68), before Tally told them apart itself (D76): no page is read.
   freeForm         Boolean   @default(false)
 
   tickets Ticket[]

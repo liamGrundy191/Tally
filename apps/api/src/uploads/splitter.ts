@@ -87,19 +87,23 @@ export class Splitter {
               upload.mime === 'application/pdf'
                 ? await pdfPageToJpeg(path, page)
                 : await imageToJpeg(await readFile(path));
-            // Another kind of ticket (D68) is never cut up: a person types it in from the scan.
-            const { images, check } = upload.freeForm
-              ? { images: [image], check: false }
+            // Another kind of ticket (D68) is never cut up or read: a person types it in from the
+            // scan. Sent as such before D76; since then the page tells.
+            const { images, check, other } = upload.freeForm
+              ? { images: [], check: false, other: image }
               : await splitSlips(image);
             const tickets = [];
-            for (const [slip, slipImage] of images.entries()) {
+            for (const [slip, slipImage] of [...images, ...(other ? [other] : [])].entries()) {
               const s3KeyPage = `pages/${uploadId}/${page}-${slip}${check ? CHECK_SUFFIX : '.jpg'}`;
               await this.storage.put(s3KeyPage, slipImage, 'image/jpeg');
               tickets.push({
                 uploadId,
                 pageIndex: base + page * SLOTS_PER_PAGE + slip,
                 s3KeyPage,
-                ...(upload.freeForm && { freeForm: true, status: 'needs_manual_entry' as const }),
+                ...(slip === images.length && {
+                  freeForm: true,
+                  status: 'needs_manual_entry' as const,
+                }),
               });
             }
             await this.prisma.ticket.createMany({ data: tickets });
