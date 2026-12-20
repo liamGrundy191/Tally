@@ -1,5 +1,6 @@
-// T2.4: the Workplaces page (same place or not) and the lists on the month page, against a fake
-// API (no network). Names are invented.
+// T2.4, D79: a month's workplace questions (same place or not) on its month page, and the
+// Settings page (spelling lists and ticket boxes), against a fake API (no network). Names are
+// invented.
 import { act } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -12,6 +13,7 @@ import {
   replies,
   REVIEWER,
   settle,
+  type,
   text,
   useFakeApi,
 } from './testing.tsx';
@@ -68,9 +70,13 @@ const MONTH = {
     },
   ],
   questions: [QUESTION],
-  morning: [],
-  notes: { rate57Unticked: [], sameName: [] },
+  notes: { boxUnticked: [], sameName: [] },
 };
+
+const BOXES = [
+  { id: 'b-am', name: 'Morning', heading: 'בוקר', entries: [] },
+  { id: 'b-57', name: '57 rate', heading: '*57', entries: [{ name: 'Avi', spellings: ['עינב'] }] },
+];
 
 beforeEach(() => {
   replies['GET /api/auth/me'] = { status: 200, body: REVIEWER };
@@ -88,14 +94,16 @@ beforeEach(() => {
       { name: 'Kwame', spellings: [] },
     ],
   };
+  replies['GET /api/boxes'] = { status: 200, body: BOXES };
 });
 
 const answers = () => calls.filter((c) => c.path === '/api/flags/f1/resolve');
 const fetched = (path: string) => calls.filter((c) => c.path === path).length;
 
-describe('the Workplaces page', () => {
+describe("the month page's workplace questions", () => {
   it('asks whether two places are the same, with nothing chosen for the person', async () => {
-    await open('/workplaces');
+    await open('/months/m-nov');
+    expect(container.querySelector('#places')).not.toBeNull();
     expect(text()).toContain('November 2026');
     expect(text()).toContain('Is שופרסל the same place as שופר סל?');
     expect(text()).toContain('2 tickets');
@@ -117,10 +125,14 @@ describe('the Workplaces page', () => {
     expect(button('See a ticket')?.getAttribute('href')).toBe('/months/m-nov/check/t1');
     // The workplaces of the month, with their spellings and counts.
     expect(text()).toContain('3 tickets in 2 workplaces');
+    const settings = [...container.querySelectorAll('#places a')].find(
+      (a) => a.textContent === 'Settings',
+    );
+    expect(settings?.getAttribute('href')).toBe('/settings');
   });
 
   it('asks "Are you sure?" before "same place", and Cancel sends nothing', async () => {
-    await open('/workplaces');
+    await open('/months/m-nov');
     await click('Same place, keep the name שופר סל');
     expect(document.body.textContent).toContain('Are you sure?');
     expect(document.body.textContent).toContain('This cannot be undone.');
@@ -133,7 +145,7 @@ describe('the Workplaces page', () => {
 
   it('sends "same place" with the name chosen, then asks for the month and tickets again', async () => {
     replies['POST /api/flags/f1/resolve'] = { status: 204 };
-    await open('/workplaces');
+    await open('/months/m-nov');
     const before = fetched('/api/months/m-nov');
     await click('Same place, keep the name שופר סל');
     await act(async () => dialogButton('Same place')!.click());
@@ -144,7 +156,7 @@ describe('the Workplaces page', () => {
 
   it('sends "different place" with one click, asks for the month again and moves the focus on', async () => {
     replies['POST /api/flags/f1/resolve'] = { status: 204 };
-    await open('/workplaces');
+    await open('/months/m-nov');
     const before = fetched('/api/months/m-nov');
     replies['GET /api/months/m-nov'] = { status: 200, body: { ...MONTH, questions: [] } };
     await click('Different place');
@@ -161,7 +173,7 @@ describe('the Workplaces page', () => {
       body: { ...MONTH, questions: [QUESTION, next] },
     };
     replies['POST /api/flags/f1/resolve'] = { status: 204 };
-    await open('/workplaces');
+    await open('/months/m-nov');
     replies['GET /api/months/m-nov'] = { status: 200, body: { ...MONTH, questions: [next] } };
     await act(async () => button('Different place')!.click());
     await settle();
@@ -169,7 +181,7 @@ describe('the Workplaces page', () => {
   });
 
   it('names both places in "Are you sure?"', async () => {
-    await open('/workplaces');
+    await open('/months/m-nov');
     await click('Same place, keep the name שופרסל');
     const dialog = document.querySelector('[role="dialog"]')!.textContent;
     expect(dialog).toContain('שופר סל and שופרסל become one workplace named שופרסל.');
@@ -182,7 +194,7 @@ describe('the Workplaces page', () => {
       body: { ...MONTH, questions: [{ ...QUESTION, groups: QUESTION.groups.map(side) }] },
     };
     replies['POST /api/flags/f1/resolve'] = { status: 204 };
-    await open('/workplaces');
+    await open('/months/m-nov');
     expect(text()).toContain('Is שופרסל the same place as שופר סל?');
     expect(button('Same place, named שופרסל')).toBeDefined();
     expect(button('Same place, keep the name שופרסל')).toBeUndefined();
@@ -202,7 +214,7 @@ describe('the Workplaces page', () => {
       status: 200,
       body: { ...MONTH, questions: [{ ...QUESTION, groups: QUESTION.groups.map(side) }] },
     };
-    await open('/workplaces');
+    await open('/months/m-nov');
     expect(text()).toContain('The workplace list names two places קנטה. Are they the same place?');
     expect(text()).not.toContain('Is קנטה the same place as קנטה?');
     expect(text()).toContain('Place 1: 2 tickets');
@@ -217,7 +229,7 @@ describe('the Workplaces page', () => {
       status: 409,
       body: { message: 'This question changed. Reload the page.' },
     };
-    await open('/workplaces');
+    await open('/months/m-nov');
     await click('Different place');
     const before = fetched('/api/months/m-nov');
     await click('Reload');
@@ -230,44 +242,16 @@ describe('the Workplaces page', () => {
       status: 409,
       body: { message: 'This question was already answered.' },
     };
-    await open('/workplaces');
+    await open('/months/m-nov');
     const before = fetched('/api/months/m-nov');
     await click('Different place');
     expect(text()).toContain('This question was already answered.');
     expect(fetched('/api/months/m-nov')).toBeGreaterThan(before);
   });
 
-  it('links to the spelling lists page while a month is open', async () => {
-    await open('/workplaces');
-    expect(button('The spelling lists')?.getAttribute('href')).toBe('/lists');
-    expect(container.querySelector('#lists')).toBeNull();
-  });
-
-  // Before the first upload no month exists, but the lists must be set up for the first reading.
-  it('shows the lists when no month is open, and can replace one', async () => {
-    replies['GET /api/months'] = { status: 200, body: [{ ...NOVEMBER, status: 'closing' }] };
-    replies['PUT /api/lists/workplace'] = {
-      status: 200,
-      body: [{ name: 'עינב', spellings: [] }],
-    };
-    await open('/workplaces');
-    expect(text()).toContain('No open month.');
-    expect(text()).toContain('Spelling lists');
-    await edit('Workplace list', 'עינב');
-    expect(text()).toContain('1 entry (was 1)');
-    await act(async () => replaceButtons()[0]!.click());
-    await settle();
-    expect(document.activeElement).toBe(dialogButton('Cancel'));
-    await act(async () => dialogButton('Replace')!.click());
-    await settle();
-    expect(calls.filter((c) => c.method === 'PUT').map((c) => [c.path, c.body])).toEqual([
-      ['/api/lists/workplace', { text: 'עינב' }],
-    ]);
-  });
-
   it('says when there is nothing to answer', async () => {
     replies['GET /api/months/m-nov'] = { status: 200, body: { ...MONTH, questions: [] } };
-    await open('/workplaces');
+    await open('/months/m-nov');
     expect(text()).toContain('No workplace questions to answer.');
   });
 });
@@ -290,15 +274,36 @@ const area = (label: string) =>
 const replaceButtons = () =>
   [...container.querySelectorAll('button')].filter((b) => b.textContent === 'Replace the list');
 
-describe('the Spelling lists page', () => {
+describe('the spelling lists on the Settings page', () => {
   it('the month page links its workplace questions', async () => {
     await open('/months/m-nov');
     expect(text()).toContain('1 workplace question to answer');
-    expect(button('Answer workplace questions')?.getAttribute('href')).toBe('/workplaces');
+    expect(button('Answer workplace questions')?.getAttribute('href')).toBe('/months/m-nov#places');
+  });
+
+  // Before the first upload no month exists, but the lists must be set up for the first reading.
+  it('shows the lists with no month open, and can replace one', async () => {
+    replies['GET /api/months'] = { status: 200, body: [] };
+    replies['PUT /api/lists/workplace'] = {
+      status: 200,
+      body: [{ name: 'עינב', spellings: [] }],
+    };
+    await open('/settings');
+    expect(text()).toContain('Spelling lists');
+    await edit('Workplace list', 'עינב');
+    expect(text()).toContain('1 entry (was 1)');
+    await act(async () => replaceButtons()[0]!.click());
+    await settle();
+    expect(document.activeElement).toBe(dialogButton('Cancel'));
+    await act(async () => dialogButton('Replace')!.click());
+    await settle();
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => [c.path, c.body])).toEqual([
+      ['/api/lists/workplace', { text: 'עינב' }],
+    ]);
   });
 
   it('shows each list as editable text', async () => {
-    await open('/lists');
+    await open('/settings');
     expect(text()).toContain('Spelling lists');
     expect(area('Workplace list').value).toBe('עינב = Einav');
     expect(area('Names list').value).toBe('Dana = דנה\nKwame');
@@ -308,14 +313,14 @@ describe('the Spelling lists page', () => {
   });
 
   it('says the first Hebrew name on a line names the workplace everywhere', async () => {
-    await open('/lists');
+    await open('/settings');
     expect(text()).toContain(
       "The first Hebrew name on a line is the workplace's name in the Excel and in Tally, whatever a ticket says.",
     );
   });
 
   it('shows the problem with a pasted list and sends nothing', async () => {
-    await open('/lists');
+    await open('/settings');
     await edit('Names list', 'x'.repeat(201));
     expect(text()).toContain('Line 1 is longer than 200 characters.');
     expect(replaceButtons()[1]!.disabled).toBe(true);
@@ -330,7 +335,7 @@ describe('the Spelling lists page', () => {
         { name: 'Yael', spellings: [] },
       ],
     };
-    await open('/lists');
+    await open('/settings');
     await edit('Names list', 'Dana = דנה\nYael\n# a comment');
     expect(text()).toContain('2 entries (was 2): 1 new, 1 no longer on the list.');
     await act(async () => replaceButtons()[1]!.click());
@@ -353,7 +358,7 @@ describe('the Spelling lists page', () => {
   });
 
   it('counts the other spellings a replace drops from an entry that stays', async () => {
-    await open('/lists');
+    await open('/settings');
     await edit('Workplace list', 'עינב');
     expect(text()).toContain(
       '1 entry (was 1): 0 new, 0 no longer on the list, 1 other spelling removed.',
@@ -370,7 +375,7 @@ describe('the Spelling lists page', () => {
       status: 400,
       body: { message: 'The list is too long.' },
     };
-    await open('/lists');
+    await open('/settings');
     await edit('Workplace list', 'עינב');
     await act(async () => replaceButtons()[0]!.click());
     await settle();
@@ -382,7 +387,7 @@ describe('the Spelling lists page', () => {
 
   it('allows an empty list, and says so', async () => {
     replies['PUT /api/lists/workplace'] = { status: 200, body: [] };
-    await open('/lists');
+    await open('/settings');
     await edit('Workplace list', '');
     expect(text()).toContain('The list will be empty (was 1).');
     await act(async () => replaceButtons()[0]!.click());
@@ -394,5 +399,114 @@ describe('the Spelling lists page', () => {
       path: '/api/lists/workplace',
       body: { text: '' },
     });
+  });
+});
+
+describe('the ticket boxes on the Settings page (D79)', () => {
+  const inputs = (label: string) =>
+    [...container.querySelectorAll('input')].filter((i) =>
+      i.labels?.[0]?.textContent?.startsWith(label),
+    );
+  const buttons = (label: string) =>
+    [...container.querySelectorAll('button')].filter((b) => b.textContent === label);
+
+  it('shows each box with its Excel heading and its list', async () => {
+    await open('/settings');
+    expect(text()).toContain('Ticket boxes');
+    expect(text()).toContain('Excel column בוקר');
+    expect(text()).toContain('Excel column *57');
+    expect(area('57 rate list').value).toBe('Avi = עינב');
+    expect(area('Morning list').value).toBe('');
+  });
+
+  it('adds a box, checking it as the server will first', async () => {
+    const made = { id: 'b-n', name: 'Night', heading: 'לילה', entries: [] };
+    replies['POST /api/boxes'] = { status: 201, body: [...BOXES, made] };
+    await open('/settings');
+    expect(button('Add the box')!.hasAttribute('disabled')).toBe(true);
+    await type('Name on the ticket', 'Night');
+    await type('Excel column heading', 'רגיל');
+    expect(text()).toContain('The Excel already has a column of that name.');
+    expect(button('Add the box')!.hasAttribute('disabled')).toBe(true);
+    await type('Excel column heading', 'לילה');
+    await click('Add the box');
+    expect(calls.find((c) => c.method === 'POST')).toMatchObject({
+      path: '/api/boxes',
+      body: { name: 'Night', heading: 'לילה' },
+    });
+    expect(text()).toContain('Excel column לילה');
+    expect(inputs('Name on the ticket')[0]!.value).toBe('');
+  });
+
+  it('renames a box from its current name, and shows a refusal', async () => {
+    replies['PUT /api/boxes/b-am'] = {
+      status: 400,
+      body: { message: 'There is already a box named 57 rate.' },
+    };
+    await open('/settings');
+    await act(async () => buttons('Rename')[0]!.click());
+    await settle();
+    expect(inputs('Name on the ticket')[0]!.value).toBe('Morning');
+    expect(inputs('Excel column heading')[0]!.value).toBe('בוקר');
+    await type('Name on the ticket', '57 RATE');
+    await click('Save');
+    expect(text()).toContain('There is already a box named 57 rate.');
+    replies['PUT /api/boxes/b-am'] = {
+      status: 200,
+      body: [{ ...BOXES[0], name: 'Early' }, BOXES[1]],
+    };
+    await type('Name on the ticket', 'Early');
+    await click('Save');
+    expect(calls.filter((c) => c.method === 'PUT').at(-1)).toMatchObject({
+      path: '/api/boxes/b-am',
+      body: { name: 'Early', heading: 'בוקר' },
+    });
+    expect(area('Early list')).toBeDefined();
+    expect(buttons('Save')).toHaveLength(0);
+  });
+
+  it('deletes a box after asking, and shows why one in use cannot go', async () => {
+    const message =
+      '3 tickets use the box 57 rate (removed tickets count too), so it stays. Untick it on ' +
+      'those tickets first, or rename the box instead.';
+    replies['DELETE /api/boxes/b-57'] = { status: 409, body: { message } };
+    replies['DELETE /api/boxes/b-am'] = { status: 204 };
+    await open('/settings');
+    await act(async () => buttons('Delete')[1]!.click());
+    await settle();
+    expect(document.body.textContent).toContain('Delete the 57 rate box?');
+    await act(async () => dialogButton('Delete')!.click());
+    await settle();
+    expect(text()).toContain(message);
+
+    replies['GET /api/boxes'] = { status: 200, body: [BOXES[1]] };
+    await act(async () => buttons('Delete')[0]!.click());
+    await settle();
+    await act(async () => dialogButton('Delete')!.click());
+    await settle();
+    expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      '/api/boxes/b-57',
+      '/api/boxes/b-am',
+    ]);
+    expect(text()).not.toContain('Excel column בוקר');
+  });
+
+  it("replaces a box's list", async () => {
+    replies['PUT /api/boxes/b-57/list'] = {
+      status: 200,
+      body: [BOXES[0], { ...BOXES[1], entries: [{ name: 'Noa', spellings: ['עינב'] }] }],
+    };
+    await open('/settings');
+    await edit('57 rate list', 'Noa = עינב');
+    await act(async () => replaceButtons()[3]!.click());
+    await settle();
+    expect(document.body.textContent).toContain('Tickets already checked keep their 57 rate box');
+    await act(async () => dialogButton('Replace')!.click());
+    await settle();
+    expect(calls.find((c) => c.method === 'PUT')).toMatchObject({
+      path: '/api/boxes/b-57/list',
+      body: { text: 'Noa = עינב' },
+    });
+    expect(area('57 rate list').value).toBe('Noa = עינב');
   });
 });

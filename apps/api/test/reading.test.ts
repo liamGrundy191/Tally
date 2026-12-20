@@ -182,16 +182,42 @@ describe.skipIf(!databaseUrl || !storageConfigured)('reading tickets (T1.4)', ()
     expect(await prisma.reading.count({ where: { ticketId: other!.id } })).toBe(0);
   });
 
-  it('without REVIEW_EVERYTHING, a ticket on the 57 list still waits for a person (D67)', async () => {
-    const entry = await prisma.listEntry.create({
-      data: { kind: 'rate57', name: 'Yael', spellings: ['סופר פארם'] },
+  // D67, D79: any box's list, not only the 57 one; a list naming someone else changes nothing.
+  for (const heading of ['*57', 'בוקר']) {
+    it(`without REVIEW_EVERYTHING, a ticket on the ${heading} box's list still waits for a person`, async () => {
+      const box = await prisma.ticketBox.findFirstOrThrow({ where: { heading } });
+      await prisma.boxEntry.createMany({
+        data: [
+          { boxId: box.id, name: 'Yael', spellings: ['סופר פארם'] },
+          { boxId: box.id, name: 'Noa', spellings: ['סופר פארם'] },
+        ],
+      });
+      try {
+        const [t] = await read(`week 2b ${heading}.pdf`, ['clean']);
+        expect(t).toMatchObject({
+          status: 'needs_review',
+          verifiedHow: null,
+          workerName: 'Yael',
+          boxId: null,
+          boxSaved: false,
+        });
+        expect(codes(t!)).toEqual([]);
+      } finally {
+        await prisma.boxEntry.deleteMany();
+      }
+    });
+  }
+
+  it('without REVIEW_EVERYTHING, a box list naming the worker at another place lets it through', async () => {
+    const box = await prisma.ticketBox.findFirstOrThrow({ where: { heading: '*57' } });
+    await prisma.boxEntry.create({
+      data: { boxId: box.id, name: 'Yael', spellings: ['חוות גולן'] },
     });
     try {
-      const [t] = await read('week 2b.pdf', ['clean']);
-      expect(t).toMatchObject({ status: 'needs_review', verifiedHow: null, workerName: 'Yael' });
-      expect(codes(t!)).toEqual([]);
+      const [t] = await read('week 2b other place.pdf', ['clean']);
+      expect(t).toMatchObject({ status: 'verified', workerName: 'Yael' });
     } finally {
-      await prisma.listEntry.delete({ where: { id: entry.id } });
+      await prisma.boxEntry.deleteMany();
     }
   });
 

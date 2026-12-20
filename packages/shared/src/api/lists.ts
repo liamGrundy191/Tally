@@ -6,8 +6,7 @@ import { z } from 'zod';
 import { normaliseName } from '../rules/names.ts';
 import { stripInvisible } from '../rules/text.ts';
 
-/** rate57: workers on the *57 pay rate and their places (D66), as "Avi Cohen = place = place". */
-export const LIST_KINDS = ['workplace', 'name', 'rate57'] as const;
+export const LIST_KINDS = ['workplace', 'name'] as const;
 export type ListKind = (typeof LIST_KINDS)[number];
 export const MAX_LIST_ENTRIES = 2000;
 export const MAX_LIST_LINE = 200;
@@ -31,8 +30,9 @@ export const isListComment = (line: string) => stripInvisible(line).trim().start
  * A workplace is named by its Hebrew spelling (D36), a worker by the English one, as in the Excel
  * (5.2); the other spellings only help reading. A name on several lines is one entry.
  */
+/** 'box': a ticket box's list (D79), as "Avi Cohen = place = place": the English name first. */
 export function parseList(
-  kind: ListKind,
+  kind: ListKind | 'box',
   text: string,
 ): { ok: true; entries: ListLine[] } | { ok: false; problem: string } {
   const entries = new Map<string, Set<string>>();
@@ -51,9 +51,9 @@ export function parseList(
     if (spellings.join(' = ').length > MAX_LIST_LINE) {
       return { ok: false, problem: `Line ${i + 1} is longer than ${MAX_LIST_LINE} characters.` };
     }
-    // On the 57 list the worker's English name comes first, then the places.
+    // On a box's list the worker's English name comes first, then the places.
     const name =
-      kind === 'rate57'
+      kind === 'box'
         ? spellings[0]
         : (spellings.find((s) => HEBREW.test(s) === (kind === 'workplace')) ?? spellings[0]);
     if (!name) continue;
@@ -68,12 +68,12 @@ export function parseList(
 }
 
 /**
- * Is this English name at this place on the 57 list (D66)? Names and places are compared as
+ * Is this English name at this place on a box's list (D66, D79)? Names and places are compared as
  * grouping compares them, and a place is also found by any spelling the workplace list gives it.
  * The answer only pre-ticks a ticket's box; a person's saved tick decides.
  */
-export function onRate57List(
-  rate57: readonly ListLine[],
+export function onBoxList(
+  list: readonly ListLine[],
   workplaces: readonly ListLine[],
   name: string,
   place: string,
@@ -88,7 +88,17 @@ export function onRate57List(
     return entry ? normaliseName(entry.name) : key;
   };
   const here = canon(place);
-  return rate57.some(
+  return list.some(
     (e) => normaliseName(e.name) === n && e.spellings.some((p) => canon(p) === here),
   );
+}
+
+/** The boxes whose lists have this English name at this place (D79), in the boxes' order. */
+export function boxesFor<B extends { id: string; entries: readonly ListLine[] }>(
+  boxes: readonly B[],
+  workplaces: readonly ListLine[],
+  name: string,
+  place: string,
+): B[] {
+  return boxes.filter((b) => onBoxList(b.entries, workplaces, name, place));
 }

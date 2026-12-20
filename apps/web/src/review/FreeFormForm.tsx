@@ -23,13 +23,14 @@ import {
   shiftHours,
 } from '@tally/shared';
 import { useEffect, useRef, useState } from 'react';
-import type { Shift, TicketDetail, TicketFlag } from '../api.ts';
+import type { Shift, TicketBox, TicketDetail, TicketFlag } from '../api.ts';
+import { BoxChoice, boxPick } from './BoxChoice.tsx';
 import { dayOf, reason } from './flags.tsx';
 
 export interface FreeFormBody {
   workerName: string;
   workplace: string;
-  rate57: boolean;
+  boxId: string | null;
   shifts: { id?: string; version?: number; date: string; hours: string; accept: FlagCode[] }[];
   remove: { id: string; version: number }[];
 }
@@ -43,7 +44,7 @@ interface Line {
   accept: Record<string, boolean>;
 }
 
-/** Answered elsewhere: the duplicate panel above, and the Workplaces page. */
+/** Answered elsewhere: the duplicate panel above, and the month page's workplace questions. */
 const ELSEWHERE: string[] = ['POSSIBLE_DUPLICATE', 'WORKPLACE_SIMILAR'];
 const hoursText = (m: number | null) =>
   m === null ? '' : m % 60 === 0 ? String(m / 60) : formatMinutes(m);
@@ -65,7 +66,8 @@ export function FreeFormForm(props: {
   ticket: TicketDetail;
   names: { name: string; group: string }[];
   busy: boolean;
-  on57: (name: string, place: string) => boolean;
+  boxes: TicketBox[];
+  onLists: (name: string, place: string) => TicketBox[];
   /** Settles when the save is answered, either way. */
   onSave: (body: FreeFormBody) => Promise<unknown>;
   onSkip: () => void;
@@ -81,8 +83,8 @@ export function FreeFormForm(props: {
   const [workplace, setWorkplace] = useState(startPlace);
   const [lines, setLines] = useState<Line[]>(() => editable.map(fromShift));
   const [errors, setErrors] = useState<Record<string, string>>({});
-  /** The person's own click on the 57 box; null until they click it (D66). */
-  const [rate57Choice, setRate57Choice] = useState<boolean | null>(null);
+  /** The person's own click on a box; undefined until they click one (D66, D79). */
+  const [boxChoice, setBoxChoice] = useState<string | null | undefined>(undefined);
   const [more, setMore] = useState<HTMLElement | null>(null);
   const saving = useRef(false);
 
@@ -93,18 +95,20 @@ export function FreeFormForm(props: {
     setWorkplace(startPlace);
     setLines(editable.map(fromShift));
     setErrors({});
-    setRate57Choice(null);
+    setBoxChoice(undefined);
     if (!startName) document.getElementById('ff-workerName')?.focus();
   }, [savedKey]);
 
-  // The 57 box, as on a Tally ticket (D66): the list ticks it until a person saves it, or when
-  // the name or place is changed here; the person's click wins over both.
-  const onList = props.on57(workerName.trim(), workplace.trim());
+  // The boxes, as on a Tally ticket (D66, D79): a list ticks its box until a person saves it, or
+  // when the name or place is changed here; the person's click wins over both. One box applies to
+  // every shift of the scan.
   const moved = workerName !== startName || workplace !== startPlace;
-  const firstCheck = editable.every((s) => s.rate57 === null);
-  const auto = moved || firstCheck ? onList : (first?.rate57 ?? false);
-  const rate57 = rate57Choice ?? auto;
-  const fromList = rate57Choice === null && rate57 && onList && (moved || firstCheck);
+  const { boxId, notice } = boxPick({
+    matched: props.onLists(workerName.trim(), workplace.trim()),
+    saved: { boxId: first?.boxId ?? null, boxSaved: editable.some((s) => s.boxSaved) },
+    moved,
+    choice: boxChoice,
+  });
 
   const change = (key: string, part: Partial<Line>) =>
     setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...part } : l)));
@@ -140,7 +144,7 @@ export function FreeFormForm(props: {
       .onSave({
         workerName: workerName.trim(),
         workplace: workplace.trim(),
-        rate57,
+        boxId,
         shifts: lines.map((l) => ({
           ...(l.saved && { id: l.saved.id, version: l.saved.version }),
           date: l.date.trim(),
@@ -286,24 +290,13 @@ export function FreeFormForm(props: {
           helperText={errors.workplace}
           slotProps={{ htmlInput: { dir: 'auto', autoComplete: 'off' } }}
         />
-        <Box>
-          <FormControlLabel
-            label="57 rate"
-            control={
-              <Checkbox
-                id="ff-rate57"
-                checked={rate57}
-                onChange={(e) => setRate57Choice(e.target.checked)}
-                slotProps={{ input: { 'aria-describedby': fromList ? 'ff-n-rate57' : undefined } }}
-              />
-            }
-          />
-          {fromList && (
-            <Typography id="ff-n-rate57" variant="body2" color="text.secondary">
-              On the 57 list: untick it if this is someone else.
-            </Typography>
-          )}
-        </Box>
+        <BoxChoice
+          boxes={props.boxes}
+          boxId={boxId}
+          notice={notice}
+          onChange={setBoxChoice}
+          idPrefix="ff"
+        />
         {shown.map((s) => (
           <Typography key={s.id} variant="body2" color="text.secondary">
             {dayOf(s.shiftDate)}, {hoursText(s.totalMinutes)} hours:{' '}

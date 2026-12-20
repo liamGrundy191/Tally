@@ -479,10 +479,16 @@ describe.skipIf(!databaseUrl || !storageConfigured)('reviewing tickets (T1.6)', 
     expect((await get(kept.id)).status).toBe('verified');
   });
 
-  it('reading a ticket again clears its 57 tick, so it is decided afresh', async () => {
-    const t = await ticket({ status: 'verified', verifiedHow: 'confirmed', rate57: true });
+  it('reading a ticket again clears its box, so it is decided afresh', async () => {
+    const box = await prisma.ticketBox.findFirstOrThrow({ where: { heading: '*57' } });
+    const t = await ticket({
+      status: 'verified',
+      verifiedHow: 'confirmed',
+      boxId: box.id,
+      boxSaved: true,
+    });
     expect((await send(t.id, 'reprocess')).status).toBe(204);
-    expect(await get(t.id)).toMatchObject({ status: 'processing', rate57: null });
+    expect(await get(t.id)).toMatchObject({ status: 'processing', boxId: null, boxSaved: false });
   });
 
   it('lists tickets by month, status and open flag, 50 to a page', async () => {

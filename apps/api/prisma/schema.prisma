@@ -54,8 +54,6 @@ enum ReadSpeed {
 enum ListKind {
   workplace
   name
-  /// Workers on the *57 pay rate, with their places (D66): only pre-ticks a ticket's box.
-  rate57
 }
 
 enum DownloadKind {
@@ -135,7 +133,6 @@ model Month {
 
   tickets         Ticket[]
   workplaceGroups WorkplaceGroup[]
-  morningHours    MorningHours[]
   auditEntries    AuditEntry[]
   downloads       Download[]
 
@@ -213,9 +210,11 @@ model Ticket {
   version          Int             @default(0)
   /// Times the ticket was sent to be read again; a new round is never answered from kept readings.
   readRound        Int             @default(0)
-  /// "57 rate" as a person saved it (D66): true puts its hours in a *57 row and column. null until
-  /// a person saves the ticket, so the 57 list may tick it only then.
-  rate57           Boolean?
+  /// The box a person ticked (D79): its hours go in that box's rows and Excel column. At most one.
+  boxId            String?         @db.Uuid
+  box              TicketBox?      @relation(fields: [boxId], references: [id], onDelete: Restrict)
+  /// A person saved the box choice; until then a box's list may tick it (D66, D79).
+  boxSaved         Boolean         @default(false)
   /// The reader's best guesses for flagged fields (D24), shown to the reviewer, never used as values.
   suggestions      Json            @default("{}")
 
@@ -240,7 +239,6 @@ model WorkplaceGroup {
   merged         WorkplaceGroup[] @relation("mergedInto")
 
   tickets      Ticket[]
-  morningHours MorningHours[]
 
   @@index([monthId])
 }
@@ -338,18 +336,30 @@ model Download {
   @@index([monthId])
 }
 
-/// Hours from the separate morning source, typed by a person (D66). No ticket: they only fill the
-/// totals sheet's בוקר column, never a workplace sheet or PDF. Deleted with the month.
-model MorningHours {
-  id               String         @id @default(uuid()) @db.Uuid
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
-  monthId          String         @db.Uuid
-  month            Month          @relation(fields: [monthId], references: [id], onDelete: Cascade)
-  /// The place, as a group: a merge or a rename carries the hours along.
-  workplaceGroupId String         @db.Uuid
-  workplaceGroup   WorkplaceGroup @relation(fields: [workplaceGroupId], references: [id], onDelete: Cascade)
-  minutes          Int
+/// A box the agency names for a ticket (D79): "57 rate", "Morning". Its hours go in their own rows
+/// below a workplace's total and in their own totals column, headed `heading`. Never a rate or pay.
+model TicketBox {
+  id        String     @id @default(uuid()) @db.Uuid
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  /// The label on the ticket.
+  name      String     @unique
+  /// The Excel column heading and row suffix ("*57", "בוקר").
+  heading   String     @unique
+  entries   BoxEntry[]
+  tickets   Ticket[]
+}
 
-  @@index([monthId])
+/// A box's list (D79): a worker's English name and the places where the box applies. It only sends
+/// a ticket to a person with the box pre-ticked. Deleted with the other lists (D42).
+model BoxEntry {
+  id        String    @id @default(uuid()) @db.Uuid
+  createdAt DateTime  @default(now())
+  boxId     String    @db.Uuid
+  box       TicketBox @relation(fields: [boxId], references: [id], onDelete: Cascade)
+  name      String
+  /// The places, as written.
+  spellings String[]
+
+  @@unique([boxId, name])
 }

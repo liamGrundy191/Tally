@@ -583,6 +583,8 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       expect(await status(m.id)).toBe('closed');
     };
     // Close every month still open, while a ticket is being read: the lists stay.
+    const box57 = await prisma.ticketBox.findFirstOrThrow({ where: { heading: '*57' } });
+    await prisma.boxEntry.create({ data: { boxId: box57.id, name: 'Ann', spellings: ['מאפייה'] } });
     const u = await upload('reading.pdf');
     const reading = await ticket(u, null, null, 'Ann', { status: 'processing' });
     for (const m of await prisma.month.findMany({ where: { status: 'open' } })) {
@@ -595,10 +597,16 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
     await prisma.upload.update({ where: { id: u }, data: { s3KeyOriginal: 'uploads/x' } });
     await empty(2025, 2);
     expect(await prisma.listEntry.count()).toBeGreaterThan(0);
+    expect(await prisma.boxEntry.count()).toBe(1);
     // Nothing open, nothing being read: the nightly check deletes them (5.4)…
     await prisma.upload.update({ where: { id: u }, data: { s3KeyOriginal: null } });
     await purger.check();
     expect(await prisma.listEntry.count()).toBe(0);
+    // A box's list holds workers' names, so it goes too; the boxes themselves are labels and stay.
+    expect(await prisma.boxEntry.count()).toBe(0);
+    expect((await prisma.ticketBox.findMany()).map((b) => b.heading).sort()).toEqual(
+      ['*57', 'בוקר'].sort(),
+    );
     // …and so does closing a month when nothing else is open.
     await prisma.listEntry.create({ data: { kind: 'name', name: 'Ann' } });
     await empty(2025, 3);

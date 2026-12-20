@@ -12,6 +12,7 @@ import { hasHebrew, normaliseName } from '@tally/shared';
 import ExcelJS from 'exceljs';
 import { type Prisma, PrismaClient } from '../generated/prisma/client.ts';
 import { finalGroups, placeNamer, rowKey } from './organiser.ts';
+import { boxOrder } from '../lists/boxes.controller.ts';
 import { MonthsService } from './months.service.ts';
 
 // The columns, in one place (6.2).
@@ -19,8 +20,8 @@ const TOTALS = 'סה"כ שעות';
 const NAMES = 'שמות';
 const REMOVED = 'לא נכללו';
 const TOTAL = 'סה"כ';
-// The agency's columns (D66): ticket hours, morning hours typed by a person, and the *57 rate.
-const TOTALS_HEADINGS = ['מקום עבודה', 'רגיל', 'בוקר', '*57'];
+// The agency's columns (D66, D79): the place and its regular hours, then a column per ticket box.
+const TOTALS_HEADINGS = ['מקום עבודה', 'רגיל'];
 const WORKER = 'עובד';
 const DAYS = 31; // columns B to AF; AG is the row's total
 const TOTAL_COLUMN = DAYS + 2;
@@ -51,7 +52,7 @@ const ROW_HEIGHT = 15.6;
 
 /**
  * A workplace sheet: orange heading row and names, a box for every day, a green total row, and
- * below it the *57 rows the total leaves out (D66).
+ * below it each box's rows the total leaves out (D66, D79).
  */
 function styleWorkplace(s: ExcelJS.Worksheet, totalRow: number) {
   const last = s.rowCount;
@@ -79,13 +80,13 @@ function styleWorkplace(s: ExcelJS.Worksheet, totalRow: number) {
 }
 
 /** The totals sheet: yellow headings, bold centred places, a large yellow total. */
-function styleTotals(s: ExcelJS.Worksheet) {
+function styleTotals(s: ExcelJS.Worksheet, columns: number) {
   const last = s.rowCount;
   s.getColumn(1).width = 22;
-  for (let c = 2; c <= TOTALS_HEADINGS.length; c++) s.getColumn(c).width = 13;
+  for (let c = 2; c <= columns; c++) s.getColumn(c).width = 13;
   for (let r = 1; r <= last; r++) {
     s.getRow(r).height = ROW_HEIGHT;
-    for (let c = 1; c <= TOTALS_HEADINGS.length; c++) {
+    for (let c = 1; c <= columns; c++) {
       const cell = s.getCell(r, c);
       cell.border = GRID;
       cell.alignment = CENTER;
@@ -219,7 +220,7 @@ export async function readyPlaces(
   if (clash) {
     throw new ConflictException(
       `Two workplaces are now both named ${clash.name}. Answer whether they are the same place on ` +
-        'the Workplaces page. If no question is there, save the workplace list again.',
+        'the month page, under Workplaces. If no question is there, save the workplace list again.',
     );
   }
   return { month, places };
@@ -234,10 +235,10 @@ export class ExcelExporter {
 
   async export(monthId: string) {
     // One consistent picture: a removal or a merge half way through cannot move a ticket twice.
-    const { month, places, excluded, morning, named } = await this.prisma.$transaction(
+    const { month, places, excluded, boxes, named } = await this.prisma.$transaction(
       async (tx) => ({
         ...(await readyPlaces(tx, this.months, monthId)),
-        morning: await this.months.morning(monthId, tx),
+        boxes: await tx.ticketBox.findMany({ orderBy: boxOrder }),
         named: await placeNamer(tx),
         excluded: await tx.ticket.findMany({
           where: { monthId, status: 'excluded' },
@@ -251,15 +252,11 @@ export class ExcelExporter {
     const book = new ExcelJS.Workbook();
     book.calcProperties.fullCalcOnLoad = true;
     const totals = book.addWorksheet(TOTALS, RTL);
-    totals.addRow(TOTALS_HEADINGS);
+    // A column per box, in the boxes' order (D79); a heading is typed by a person, so made safe.
+    const headings = [...TOTALS_HEADINGS, ...boxes.map((b) => safe(b.heading))];
+    totals.addRow(headings);
     const names = sheetNames(places.map((p) => p.name));
-    // Morning hours by place (D66); a place with no ready ticket still gets its totals row.
-    const morningOf = new Map<string, { place: string; minutes: number }>();
-    for (const m of morning) {
-      const was = morningOf.get(m.groupId)?.minutes ?? 0;
-      morningOf.set(m.groupId, { place: m.place, minutes: was + m.minutes });
-    }
-    const sums = [0, 0, 0]; // רגיל, בוקר, *57
+    const sums = headings.slice(1).map(() => 0); // רגיל, then each box
 
     /** One totals row; a column with nothing is left empty, for the person to fill in. */
     const totalsRow = (
@@ -305,18 +302,19 @@ export class ExcelExporter {
         row.getCell(TOTAL_COLUMN).numFmt = hours(rowTotal);
         return rowTotal;
       };
-      // A worker's ticked tickets (D66) make a row of their own, "<name> *57", below the total.
-      const split = (rate57: boolean) =>
+      // A worker's tickets ticked with a box (D66, D79) make a row of their own, "<name> *57",
+      // below the total, box after box; the total counts the unticked ones only.
+      const split = (boxId: string | null) =>
         p.rows
           .map((r) => ({
             name: r.name,
-            tickets: r.tickets.filter((t) => (t.rate57 === true) === rate57),
+            tickets: r.tickets.filter((t) => t.boxId === boxId),
           }))
           .filter((r) => r.tickets.length > 0);
 
       const byDay = new Array<number>(DAYS + 1).fill(0);
       let regular = 0;
-      for (const r of split(false)) regular += workerRow(r.name, r.tickets, byDay);
+      for (const r of split(null)) regular += workerRow(r.name, r.tickets, byDay);
       const total = s.addRow([TOTAL]);
       const end = total.number - 1;
       for (let d = 1; d <= DAYS + 1; d++) {
@@ -327,32 +325,34 @@ export class ExcelExporter {
           end >= 3 ? { formula: `SUM(${c}3:${c}${end})`, result: minutes / 60 } : 0;
         total.getCell(d + 1).numFmt = hours(minutes);
       }
-      let rate57 = 0;
-      for (const r of split(true)) rate57 += workerRow(`${r.name} *57`, r.tickets);
+      // Each box's rows, and its totals cell summing exactly those rows (empty when it has none).
+      const boxCells = boxes.map((b) => {
+        const first = s.rowCount + 1;
+        let minutes = 0;
+        for (const r of split(b.id)) minutes += workerRow(`${r.name} ${b.heading}`, r.tickets);
+        return minutes > 0
+          ? { formula: `SUM(${sheet}!AG${first}:AG${s.rowCount})`, minutes }
+          : null;
+      });
       styleWorkplace(s, total.number);
 
-      const am = morningOf.get(p.groupId)?.minutes ?? 0;
-      morningOf.delete(p.groupId);
       // Two places called different but shown with one name (D78) are told apart as their sheets are.
       const twin = places.some((q) => q !== p && normaliseName(q.name) === normaliseName(p.name));
       totalsRow(twin ? names[i]! : p.name, [
         { formula: `${sheet}!AG${total.number}`, minutes: regular },
-        am > 0 ? am : null,
-        rate57 > 0
-          ? { formula: `SUM(${sheet}!AG${total.number + 1}:AG${s.rowCount})`, minutes: rate57 }
-          : null,
+        ...boxCells,
       ]);
     });
-    for (const { place, minutes } of morningOf.values()) totalsRow(place, [null, minutes, null]);
 
     const sum = totals.addRow([TOTAL]);
     const lastPlace = sum.number - 1;
-    ['B', 'C', 'D'].forEach((c, i) => {
+    sums.forEach((minutes, i) => {
       const cell = sum.getCell(i + 2);
-      cell.value = { formula: `SUM(${c}2:${c}${lastPlace})`, result: sums[i]! / 60 };
-      cell.numFmt = hours(sums[i]!);
+      const c = totals.getColumn(i + 2).letter;
+      cell.value = { formula: `SUM(${c}2:${c}${lastPlace})`, result: minutes / 60 };
+      cell.numFmt = hours(minutes);
     });
-    styleTotals(totals);
+    styleTotals(totals, headings.length);
 
     // Each confirmed name once, with its Hebrew spellings: pasted, it is the names list (5.4).
     // Rows of one name at two places are one person here, compared as rows are (5.2).

@@ -28,7 +28,7 @@ A staffing agency's shift leaders fill in a paper ticket for every shift. Each m
 - **Whole minutes, never decimals.** Durations are stored as integer minutes and never rounded, so a total cannot drift.
 - **Refuse what would have to be guessed.** Hours like "7.30" (seven and a half, or 7 h 18 min?) are asked about, never interpreted.
 - **A local app, not a hosted one.** It runs on one Windows laptop through Docker; the only thing that leaves it is the ticket images, sent to be read.
-- **Store as little as possible.** It stores a yes/no "57 rate" tick per ticket, never a rate or an amount, and keeps no data after a month is closed.
+- **Store as little as possible.** It stores which box (such as "57 rate" or "Morning") a ticket is ticked with, never a rate or an amount, and keeps no data after a month is closed.
 - **Cost measured, not guessed.** About 9 cents a ticket, using the batch API and prompt caching, after checking that accuracy was unchanged.
 
 All 70 decisions, with the reasons, are in [`docs/DECISIONS.md`](docs/DECISIONS.md).
@@ -36,7 +36,7 @@ All 70 decisions, with the reasons, are in [`docs/DECISIONS.md`](docs/DECISIONS.
 ## Also in it
 
 - **Other tickets:** paper that isn't Tally's own can be uploaded with the rest; Tally finds it by itself, never reads it, and a person types it in next to its scan, one line per shift.
-- **57 rate and morning hours:** an optional pay-rate tick per ticket and hours typed per workplace, filling their own columns in the Excel.
+- **Ticket boxes:** boxes the agency names on the Settings page (such as 57 rate or Morning), at most one per ticket, each filling its own rows and column in the Excel.
 - **Spelling lists:** the agency's workplaces and worker names help the reader and group the results.
 - **Duplicates and similar names:** possible duplicate tickets and look-alike workplace names are always asked about, never decided by the system.
 

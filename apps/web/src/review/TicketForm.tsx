@@ -26,7 +26,8 @@ import {
 } from '@tally/shared';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import type { Ticket, TicketDetail, TicketFlag } from '../api.ts';
+import type { Ticket, TicketBox, TicketDetail, TicketFlag } from '../api.ts';
+import { BoxChoice, boxPick } from './BoxChoice.tsx';
 import { dayOf, reason } from './flags.tsx';
 
 export type Control = FieldKey | 'workerName';
@@ -46,7 +47,7 @@ export type SaveBody = {
   values: Record<FieldKey, string | null>;
   workerName: string | null;
   accept: FlagCode[];
-  rate57: boolean;
+  boxId: string | null;
 };
 
 /** Doubts about a reading: a reader's guess is filled in only while one is open (D24). */
@@ -110,8 +111,10 @@ export function TicketForm(props: {
   autoFocus: boolean;
   /** Changed by the page to put the focus back on the first flagged box. */
   refocus?: number;
-  /** Is this English name at this place on the 57 list (D66)? */
-  on57: (name: string, place: string) => boolean;
+  /** The ticket boxes (D79), in order. */
+  boxes: TicketBox[];
+  /** The boxes whose lists have this English name at this place (D66, D79). */
+  onLists: (name: string, place: string) => TicketBox[];
   /** Settles when the save is answered, either way. */
   onSave: (body: SaveBody) => Promise<unknown>;
   onFocusField: (key: FieldKey) => void;
@@ -128,8 +131,8 @@ export function TicketForm(props: {
   const saving = useRef(false);
   // Design pass (T5.1): the rarer actions wait under "More".
   const [more, setMore] = useState<HTMLElement | null>(null);
-  /** The person's own click on the 57 box; null until they click it (D66). */
-  const [rate57Choice, setRate57Choice] = useState<boolean | null>(null);
+  /** The person's own click on a box; undefined until they click one (D66, D79). */
+  const [boxChoice, setBoxChoice] = useState<string | null | undefined>(undefined);
   const pick = (action: () => void) => () => {
     setMore(null);
     action();
@@ -149,15 +152,15 @@ export function TicketForm(props: {
   const values = form.watch();
   const stored = storedText(ticket);
 
-  // The 57 box (D66): what a person saved wins. The list ticks it until someone saves the ticket,
-  // or when the name or place is changed here; the person's click wins over both.
-  const onList = props.on57(values.workerName.trim(), values.workplace.trim());
+  // The boxes (D66, D79): what a person saved wins. A list ticks its box until someone saves the
+  // ticket, or when the name or place is changed here; the person's click wins over both.
   const moved = form.getFieldState('workerName').isDirty || form.getFieldState('workplace').isDirty;
-  // null: no person has saved it yet, so the list may tick it (D66).
-  const firstCheck = ticket.rate57 === null;
-  const auto = moved || firstCheck ? onList : ticket.rate57!;
-  const rate57 = rate57Choice ?? auto;
-  const fromList = rate57Choice === null && rate57 && onList && (moved || firstCheck);
+  const { boxId, notice } = boxPick({
+    matched: props.onLists(values.workerName.trim(), values.workplace.trim()),
+    saved: ticket,
+    moved,
+    choice: boxChoice,
+  });
   /** A box the confirmation is about was changed: the save checks it again instead. */
   const changed = (f: TicketFlag) =>
     (CONCERNS[f.code] ?? []).some((k) => (values[k] ?? '').trim() !== stored[k]);
@@ -175,7 +178,7 @@ export function TicketForm(props: {
   // Only a new ticket or a new version starts the form again; answering a question does not.
   useEffect(() => {
     form.reset(prefill(ticket));
-    setRate57Choice(null);
+    setBoxChoice(undefined);
     visited.current.clear();
     if (props.autoFocus) focusFirst();
   }, [ticket.id, ticket.version]);
@@ -206,7 +209,7 @@ export function TicketForm(props: {
         // An empty name is "not confirmed yet", never an empty name.
         workerName: workerName || null,
         accept: [...new Set(accept.map((f) => f.code))],
-        rate57,
+        boxId,
       })
       .finally(() => (saving.current = false));
   });
@@ -390,24 +393,13 @@ export function TicketForm(props: {
             />
           )}
         />
-        <Box>
-          <FormControlLabel
-            label="57 rate"
-            control={
-              <Checkbox
-                id="f-rate57"
-                checked={rate57}
-                onChange={(e) => setRate57Choice(e.target.checked)}
-                slotProps={{ input: { 'aria-describedby': fromList ? 'n-rate57' : undefined } }}
-              />
-            }
-          />
-          {fromList && (
-            <Typography id="n-rate57" variant="body2" color="text.secondary">
-              On the 57 list: untick it if this is someone else.
-            </Typography>
-          )}
-        </Box>
+        <BoxChoice
+          boxes={props.boxes}
+          boxId={boxId}
+          notice={notice}
+          onChange={setBoxChoice}
+          idPrefix="f"
+        />
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
           <Button ref={confirmRef} type="submit" variant="contained" disabled={props.busy}>
             Correct, next

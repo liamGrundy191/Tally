@@ -28,7 +28,9 @@ export type TestDatabase = ReturnType<typeof testDatabase>;
 export function testDatabase(database?: string) {
   const url = database ? databaseUrlFor(database) : databaseUrl!;
   const schema = database ? 'public' : `test_${randomBytes(4).toString('hex')}`;
-  const prisma = createPrisma(url, schema);
+  // Raw SQL names tables without a schema (FOR SHARE on "TicketBox"): it must find this one's.
+  const searchPath = `${url}${url.includes('?') ? '&' : '?'}options=${encodeURIComponent(`-c search_path=${schema}`)}`;
+  const prisma = createPrisma(database ? url : searchPath, schema);
   return {
     url,
     prisma,

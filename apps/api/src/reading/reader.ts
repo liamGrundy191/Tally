@@ -10,7 +10,7 @@ import {
   englishName,
   hasHebrew,
   normaliseName,
-  onRate57List,
+  boxesFor,
 } from '@tally/shared';
 import {
   type BatchItem,
@@ -117,11 +117,11 @@ export class Reader {
       knownNames,
       concurrency: batch ? items.length : CONCURRENCY,
     });
-    const rate57 = lists.filter((l) => l.kind === 'rate57');
+    const boxes = await this.prisma.ticketBox.findMany({ include: { entries: true } });
     const places = lists.filter((l) => l.kind === 'workplace');
-    const on57 = (name: string, place: string) => onRate57List(rate57, places, name, place);
+    const onBox = (name: string, place: string) => boxesFor(boxes, places, name, place).length > 0;
     const again = new Set(tickets.filter((t) => t.readRound > 0).map((t) => t.id));
-    for (const r of reads) await this.save(r, placeOf, englishOf, on57, again.has(r.id));
+    for (const r of reads) await this.save(r, placeOf, englishOf, onBox, again.has(r.id));
   }
 
   /**
@@ -175,7 +175,7 @@ export class Reader {
     r: ReadTicket,
     placeOf: ReadonlyMap<string, string>,
     englishOf: ReadonlyMap<string, string>,
-    on57: (name: string, place: string) => boolean,
+    onBox: (name: string, place: string) => boolean,
     readAgain: boolean,
   ) {
     const c = r.checked;
@@ -219,12 +219,12 @@ export class Reader {
             });
         }
         const workplace = c?.fields.workplace ?? null;
-        // Only a person ticks the 57 box, so a ticket on the 57 list always waits for one (D67).
-        const asks57 = !!workerName && !!workplace && on57(workerName, workplace);
+        // Only a person ticks a box, so a ticket on any box's list always waits for one (D67, D79).
+        const asksBox = !!workerName && !!workplace && onBox(workerName, workplace);
         const status = !c
           ? 'needs_manual_entry'
           : // Read again at a person's request: it comes back to them, its 57 box unset (D70).
-            flags.length > 0 || this.config.reviewEverything || asks57 || readAgain
+            flags.length > 0 || this.config.reviewEverything || asksBox || readAgain
             ? 'needs_review'
             : 'verified';
         const saved = await tx.ticket.updateMany({

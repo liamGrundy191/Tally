@@ -28,8 +28,8 @@ useFakeApi();
 describe('without a session', () => {
   it('sends the visitor to the login page and back after logging in', async () => {
     replies['GET /api/auth/me'] = { status: 401, body: { message: 'Please log in.' } };
-    await open('/workplaces');
-    expect(url()).toBe('/login?next=%2Fworkplaces');
+    await open('/settings');
+    expect(url()).toBe('/login?next=%2Fsettings');
     expect(text()).not.toContain('You were logged out');
 
     replies['POST /api/auth/login'] = { status: 200, body: REVIEWER };
@@ -40,7 +40,7 @@ describe('without a session', () => {
       email: 'reviewer@example.com',
       password: 'a password',
     });
-    expect(url()).toBe('/workplaces');
+    expect(url()).toBe('/settings');
     expect(text()).toContain('reviewer@example.com');
   });
 
@@ -149,13 +149,13 @@ describe('logged in', () => {
 
   it('sends the user to log in with a notice when the session ends', async () => {
     replies['GET /api/auth/me'] = { status: 200, body: REVIEWER };
-    await open('/workplaces');
+    await open('/settings');
     await act(async () => {
       const ended = () => Promise.reject(new ApiError(401, 'Please log in.'));
       await client.fetchQuery({ queryKey: ['months'], queryFn: ended }).catch(() => {});
     });
     await settle();
-    expect(url()).toBe('/login?next=%2Fworkplaces&expired=1');
+    expect(url()).toBe('/login?next=%2Fsettings&expired=1');
     expect(text()).toContain('You were logged out. Please log in again.');
   });
 
@@ -163,6 +163,16 @@ describe('logged in', () => {
     replies['GET /api/auth/me'] = { status: 200, body: REVIEWER };
     await open('/template');
     expect(button('Download the ticket PDF')?.getAttribute('href')).toBe('/api/templates/v1/pdf');
+  });
+
+  it('sends old links on: the lists to Settings, the Workplaces page to the months (D79)', async () => {
+    replies['GET /api/auth/me'] = { status: 200, body: REVIEWER };
+    replies['GET /api/months'] = { status: 200, body: [] };
+    await open('/lists');
+    expect(url()).toBe('/settings');
+    close();
+    await open('/workplaces');
+    expect(url()).toBe('/months');
   });
 
   it('says so when a page does not exist', async () => {

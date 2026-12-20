@@ -16,16 +16,17 @@ describe.skipIf(!databaseUrl)('the database', () => {
       SELECT table_name FROM information_schema.tables WHERE table_schema = ${schema} ORDER BY 1`;
     expect(tables.map((t) => t.table_name)).toEqual([
       'AuditEntry',
+      'BoxEntry',
       'Download',
       'Flag',
       'Invite',
       'ListEntry',
       'LoginFailure',
       'Month',
-      'MorningHours',
       'Reading',
       'Session',
       'Ticket',
+      'TicketBox',
       'Upload',
       'User',
       'WorkplaceGroup',

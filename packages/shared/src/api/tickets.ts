@@ -38,8 +38,8 @@ export const saveTicketSchema = z.object({
     .array(z.enum(ACCEPTABLE_FLAGS, { error: 'This cannot be confirmed as written: correct it.' }))
     .max(10)
     .default([]),
-  /** The person ticked "57 rate" (D66). */
-  rate57: z.boolean().default(false),
+  /** The box the person ticked (D79), at most one; null for none. */
+  boxId: z.uuid().nullable().default(null),
 });
 
 /**
@@ -71,7 +71,7 @@ export const saveFreeFormSchema = z.object({
     .trim()
     .min(1, 'Type the workplace.')
     .max(200, 'The workplace can have at most 200 characters.'),
-  rate57: z.boolean().default(false),
+  boxId: z.uuid().nullable().default(null),
   shifts: z
     .array(
       z

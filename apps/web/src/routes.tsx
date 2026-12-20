@@ -13,11 +13,10 @@ import {
 import { useMe } from './api.ts';
 import { AcceptInvite } from './pages/AcceptInvite.tsx';
 import { Admin } from './pages/Admin.tsx';
-import { ListsPage } from './pages/Lists.tsx';
 import { Login } from './pages/Login.tsx';
 import { Month, Months } from './pages/Months.tsx';
+import { Settings } from './pages/Settings.tsx';
 import { Upload } from './pages/Upload.tsx';
-import { Workplaces } from './pages/Workplaces.tsx';
 import { ReviewLayout, ReviewNext, ReviewTicket } from './review/Review.tsx';
 import { ErrorMessage, NotFound, RouteError, TicketTemplate } from './pages/simple.tsx';
 
@@ -48,11 +47,11 @@ function Layout() {
   // The login page logs out, so a page that asks before leaving (uploads running) can stop it.
   const logOut = () => navigate('/login', { state: { logOut: true } });
   // One page per purpose (D63); adding tickets is the main page, the months have their own (T5.2).
-  // Workplaces opens from a month when there are questions; the logins page from the account menu.
+  // A month's workplace questions are on its page; the logins page is in the account menu.
   const links = [
     ['/', 'Add tickets'],
     ['/months', 'Months'],
-    ['/lists', 'Spelling lists'],
+    ['/settings', 'Settings'],
   ];
   return (
     <>
@@ -157,8 +156,10 @@ export const routes: RouteObject[] = [
                   { path: ':id', element: <ReviewTicket /> },
                 ],
               },
-              { path: '/lists', element: <ListsPage /> },
-              { path: '/workplaces', element: <Workplaces /> },
+              { path: '/settings', element: <Settings /> },
+              // Old links (D79): the lists moved to Settings, the questions to the month page.
+              { path: '/lists', element: <Navigate to="/settings" replace /> },
+              { path: '/workplaces', element: <Navigate to="/months" replace /> },
               { path: '/template', element: <TicketTemplate /> },
               { element: <RequireAdmin />, children: [{ path: '/admin', element: <Admin /> }] },
               { path: '*', element: <NotFound /> },

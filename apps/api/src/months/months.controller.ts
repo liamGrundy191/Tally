@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  Delete,
   Get,
   Header,
   HttpCode,
@@ -12,11 +11,10 @@ import {
   StreamableFile,
 } from '@nestjs/common';
 import { Readable } from 'node:stream';
-import { addMorningSchema, closeMonthSchema } from '@tally/shared';
+import { closeMonthSchema } from '@tally/shared';
 import { z } from 'zod';
 import { Access, CurrentUser } from '../auth/access.ts';
 import type { SessionUser } from '../auth/http.ts';
-import { validate } from '../validate.ts';
 import { ExcelExporter } from './excel.ts';
 import { WorkplacePdfExporter } from './pdfs.ts';
 import { MonthsService } from './months.service.ts';
@@ -92,31 +90,6 @@ export class MonthsController {
       type: 'application/zip',
       disposition: `attachment; filename="${file.filename}"`,
     });
-  }
-
-  /** Morning hours for a place (D66): only the totals sheet's בוקר column. */
-  @Post(':id/morning')
-  @HttpCode(204)
-  async addMorning(
-    @CurrentUser() user: SessionUser,
-    @Param('id') id: string,
-    @Body() body: unknown,
-  ) {
-    const { place, hours } = validate(addMorningSchema, body);
-    await this.months.addMorning(user.id, monthId(id), place, hours);
-  }
-
-  @Delete(':id/morning/:entry')
-  @HttpCode(204)
-  async removeMorning(
-    @CurrentUser() user: SessionUser,
-    @Param('id') id: string,
-    @Param('entry') entry: string,
-  ) {
-    if (!z.uuid().safeParse(entry).success) {
-      throw new NotFoundException('There are no such morning hours.');
-    }
-    await this.months.removeMorning(user.id, monthId(id), entry);
   }
 
   /** Close month (6.1): the month's name typed, both files downloaded, every ticket settled. */
