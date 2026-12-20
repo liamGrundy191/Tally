@@ -8,10 +8,10 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { hasHebrew } from '@tally/shared';
+import { hasHebrew, normaliseName } from '@tally/shared';
 import ExcelJS from 'exceljs';
 import { type Prisma, PrismaClient } from '../generated/prisma/client.ts';
-import { rowKey } from './organiser.ts';
+import { finalGroups, placeNamer, rowKey } from './organiser.ts';
 import { MonthsService } from './months.service.ts';
 
 // The columns, in one place (6.2).
@@ -186,6 +186,42 @@ export async function readyPlaces(
   ) {
     throw new ConflictException(SORTING);
   }
+  // Two places the workplace list gives one name go out as two sheets only once a person called
+  // them different places (D78). Normally the question is asked first; this catches a list change
+  // whose organise has not run yet (a busy month, or one changed by a merge elsewhere).
+  const top = finalGroups(
+    await tx.workplaceGroup.findMany({
+      where: { monthId },
+      select: { id: true, mergedIntoId: true },
+    }),
+  );
+  const pair = (a: string, b: string) => [top(a), top(b)].sort().join();
+  const different = new Set(
+    (
+      await tx.flag.findMany({
+        where: { code: 'WORKPLACE_SIMILAR', resolution: 'different_place', ticket: { monthId } },
+        select: { detail: true },
+      })
+    ).map((f) => {
+      const [a, b] = (f.detail as { groups: string[] }).groups;
+      return pair(a!, b!);
+    }),
+  );
+  const clash = places.find((p, i) =>
+    places
+      .slice(i + 1)
+      .some(
+        (q) =>
+          normaliseName(q.name) === normaliseName(p.name) &&
+          !different.has(pair(p.groupId, q.groupId)),
+      ),
+  );
+  if (clash) {
+    throw new ConflictException(
+      `Two workplaces are now both named ${clash.name}. Answer whether they are the same place on ` +
+        'the Workplaces page. If no question is there, save the workplace list again.',
+    );
+  }
   return { month, places };
 }
 
@@ -198,10 +234,11 @@ export class ExcelExporter {
 
   async export(monthId: string) {
     // One consistent picture: a removal or a merge half way through cannot move a ticket twice.
-    const { month, places, excluded, morning } = await this.prisma.$transaction(
+    const { month, places, excluded, morning, named } = await this.prisma.$transaction(
       async (tx) => ({
         ...(await readyPlaces(tx, this.months, monthId)),
         morning: await this.months.morning(monthId, tx),
+        named: await placeNamer(tx),
         excluded: await tx.ticket.findMany({
           where: { monthId, status: 'excluded' },
           orderBy: [{ shiftDate: 'asc' }, { createdAt: 'asc' }],
@@ -296,7 +333,9 @@ export class ExcelExporter {
 
       const am = morningOf.get(p.groupId)?.minutes ?? 0;
       morningOf.delete(p.groupId);
-      totalsRow(p.name, [
+      // Two places called different but shown with one name (D78) are told apart as their sheets are.
+      const twin = places.some((q) => q !== p && normaliseName(q.name) === normaliseName(p.name));
+      totalsRow(twin ? names[i]! : p.name, [
         { formula: `${sheet}!AG${total.number}`, minutes: regular },
         am > 0 ? am : null,
         rate57 > 0
@@ -334,7 +373,8 @@ export class ExcelExporter {
     const removed = book.addWorksheet(REMOVED, RTL);
     removed.addRow(REMOVED_HEADINGS);
     for (const t of excluded) {
-      const place = t.workplaceGroup?.displayName ?? t.workplaceRaw;
+      const written = t.workplaceGroup?.displayName ?? t.workplaceRaw;
+      const place = written === null ? null : named(written); // by its list name (D78)
       const name = t.workerName ?? t.firstName;
       const row = removed.addRow([
         place === null ? null : safe(place),

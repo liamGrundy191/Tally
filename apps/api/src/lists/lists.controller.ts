@@ -13,7 +13,7 @@ import { Access, CurrentUser } from '../auth/access.ts';
 import type { SessionUser } from '../auth/http.ts';
 import { audit } from '../audit.ts';
 import { PrismaClient } from '../generated/prisma/client.ts';
-import { lockList } from '../months/organiser.ts';
+import { Organiser, lockList } from '../months/organiser.ts';
 import { validate } from '../validate.ts';
 
 function listKind(kind: string): ListKind {
@@ -26,7 +26,10 @@ function listKind(kind: string): ListKind {
 @Controller('lists')
 @Access('reviewer')
 export class ListsController {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly organiser: Organiser,
+  ) {}
 
   @Get(':kind')
   get(@Param('kind') kind: string) {
@@ -58,6 +61,8 @@ export class ListsController {
         after: { entries: parsed.entries.length },
       });
     });
+    // A new list name can give two places one name: ask about them before the next download (D78).
+    if (kind === 'workplace') await this.organiser.organiseOpen();
     return this.get(kind);
   }
 }

@@ -39,6 +39,11 @@ const spelled = (xs: string[]) =>
     </Fragment>
   ));
 
+/** Both places show one name: the workplace list gives them the same name (D78). */
+const sameName = (q: Question) => q.groups[0]!.name === q.groups[1]!.name;
+/** Keeping either side ends in the same name, so there is one "Same place" answer. */
+const oneName = (q: Question) => q.groups[0]!.keeps === q.groups[1]!.keeps;
+
 /** Equal answers, in sentence case so a Hebrew name inside reads as written. */
 const BUTTON = { flex: 1, textTransform: 'none' } as const;
 
@@ -141,18 +146,35 @@ function MonthPlaces({ id }: { id: string }) {
             sx={{ border: 2, borderColor: 'warning.main', borderRadius: 1, p: 2 }}
           >
             <Typography variant="h6" component="h3" tabIndex={-1} data-question>
-              Is <bdi>{q.groups[0]!.name}</bdi> the same place as <bdi>{q.groups[1]!.name}</bdi>?
+              {sameName(q) ? (
+                <>
+                  The workplace list names two places <bdi>{q.groups[0]!.name}</bdi>. Are they the
+                  same place?
+                </>
+              ) : (
+                <>
+                  Is <bdi>{q.groups[0]!.name}</bdi> the same place as <bdi>{q.groups[1]!.name}</bdi>
+                  ?
+                </>
+              )}
             </Typography>
-            {q.groups.map((g) => (
+            {q.groups.map((g, i) => (
               <Typography key={g.id}>
-                <bdi>{g.name}</bdi>: {plural(g.tickets, 'ticket')}, written as{' '}
-                {spelled(g.spellings)}.{' '}
+                {sameName(q) ? `Place ${i + 1}` : <bdi>{g.name}</bdi>}:{' '}
+                {g.tickets === 0 ? (
+                  'morning hours only, no tickets.'
+                ) : (
+                  <>
+                    {plural(g.tickets, 'ticket')}, written as {spelled(g.spellings)}.
+                  </>
+                )}{' '}
                 {g.ticketId && <Link to={`/months/${m.id}/check/${g.ticketId}`}>See a ticket</Link>}
               </Typography>
             ))}
-            {/* Three equal answers; none is chosen or focused for the person. */}
+            {/* Equal answers; none is chosen or focused for the person. Where either choice ends
+                in the same name (the workplace list's, D78), there is one "Same place". */}
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ my: 2 }}>
-              {q.groups.map((g, i) => (
+              {(oneName(q) ? q.groups.slice(0, 1) : q.groups).map((g, i) => (
                 <Button
                   key={g.id}
                   variant="outlined"
@@ -170,8 +192,8 @@ function MonthPlaces({ id }: { id: string }) {
                 >
                   {/* One block of text, the name on its own line and never split. */}
                   <span>
-                    Same place, keep the name{' '}
-                    <bdi style={{ display: 'block', whiteSpace: 'nowrap' }}>{g.name}</bdi>
+                    {oneName(q) ? 'Same place, named' : 'Same place, keep the name'}{' '}
+                    <bdi style={{ display: 'block', whiteSpace: 'nowrap' }}>{g.keeps}</bdi>
                   </span>
                 </Button>
               ))}
@@ -220,8 +242,14 @@ function MonthPlaces({ id }: { id: string }) {
         title="Are you sure?"
         text={
           <>
-            <bdi>{asking?.other?.name}</bdi> and <bdi>{asking?.keep?.name}</bdi> become one
-            workplace named <bdi>{asking?.keep?.name}</bdi>. This cannot be undone.
+            {asking?.other?.name === asking?.keep?.name ? (
+              'The two places'
+            ) : (
+              <>
+                <bdi>{asking?.other?.name}</bdi> and <bdi>{asking?.keep?.name}</bdi>
+              </>
+            )}{' '}
+            become one workplace named <bdi>{asking?.keep?.keeps}</bdi>. This cannot be undone.
           </>
         }
         confirm="Same place"

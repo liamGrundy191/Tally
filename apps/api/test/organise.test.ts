@@ -276,13 +276,15 @@ describe.skipIf(!databaseUrl)('organising a month (T1.5)', () => {
 
     // "Same place" with a name chosen from the card, whatever the ids stored in its question.
     const keep = q.groups.find((g: { name: string }) => g.name === 'בית הדרי');
+    // בית הדר is on the list now (the first merge put it there): it names the place either way (D78).
+    expect(keep.keeps).toBe('בית הדר');
     expect((await resolve(q.flagId, { decision: 'same_place', keepGroupId: keep.id })).status).toBe(
       204,
     );
     body = await month();
     expect(body.questions).toEqual([]);
     expect(body.workplaces).toHaveLength(1);
-    expect(body.workplaces[0]).toMatchObject({ groupId: gc, name: 'בית הדרי' });
+    expect(body.workplaces[0]).toMatchObject({ groupId: gc, name: 'בית הדר' });
   });
 
   it('records the names the place really kept and lost, after an earlier merge', async () => {

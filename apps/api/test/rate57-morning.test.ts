@@ -6,6 +6,7 @@ import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { normaliseName } from '@tally/shared';
 import { monthOf } from '../src/months/months.service.ts';
+import { ReadingConfig } from '../src/reading/config.ts';
 import { createAdmin } from '../src/users/create-admin.ts';
 import { Browser } from './helpers/browser.ts';
 import { testApp } from './helpers/test-app.ts';
@@ -38,7 +39,9 @@ describe.skipIf(!databaseUrl || !storageConfigured)('the 57 rate and morning hou
     await createAdmin(prisma, OWNER.email, OWNER.password);
     const ownerId = (await prisma.user.findFirstOrThrow()).id;
     let base: string;
-    ({ app, base } = await testApp(db, { storage: files.storage }));
+    // Its tickets are dated November 2026: no date is too old, whenever the test runs.
+    const reading = ReadingConfig.fromEnv({ ...process.env, MAX_DATE_AGE_DAYS: '100000' });
+    ({ app, base } = await testApp(db, { storage: files.storage, reading }));
     owner = new Browser(base);
     await owner.login(OWNER.email, OWNER.password);
     await prisma.listEntry.createMany({
