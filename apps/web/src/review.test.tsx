@@ -55,7 +55,8 @@ const ticket = (over: Partial<TicketDetail> = {}): TicketDetail => ({
   endMinutes: 6 * 60,
   totalMinutes: 8 * 60 + 30,
   totalFromMath: false,
-  rate57: null, // no person has saved it yet
+  boxId: null,
+  boxSaved: false, // no person has saved it yet
   verifiedHow: null,
   createdAt: '2026-11-13T10:00:00.000Z',
   imageUrl: 'https://storage.example/page.jpg',
@@ -109,6 +110,11 @@ const MONTH = {
   ],
 };
 
+const BOXES = [
+  { id: 'b-am', name: 'Morning', heading: 'בוקר', entries: [] },
+  { id: 'b-57', name: '57 rate', heading: '*57', entries: [] },
+];
+
 beforeEach(() => {
   replies['GET /api/auth/me'] = { status: 200, body: REVIEWER };
   replies['GET /api/progress'] = { status: 200, body: [] };
@@ -120,6 +126,8 @@ beforeEach(() => {
       { name: 'Zohar', spellings: [] },
     ],
   };
+  replies['GET /api/boxes'] = { status: 200, body: BOXES };
+  replies['GET /api/lists/workplace'] = { status: 200, body: [] };
 });
 
 const focused = () => document.activeElement as HTMLElement;
@@ -243,7 +251,7 @@ describe('reviewing a ticket with the keyboard', () => {
       },
       workerName: 'Ziv',
       accept: [],
-      rate57: false,
+      boxId: null,
     });
     // Verified: on to the next ticket, and the queue is empty.
     expect(url()).toBe('/review');
@@ -515,7 +523,8 @@ describe('the queue', () => {
     await open('/review');
     expect(url()).toBe('/review/b');
     expect(text()).toContain('3 tickets left; 1 of them wait for a workplace answer');
-    expect(button('Workplaces page')?.getAttribute('href')).toBe('/workplaces');
+    // Not inside one month: no month page to link to (D79).
+    expect(button('on the month page')).toBeUndefined();
     await choose('More', 'Skip for now');
     expect(url()).toBe('/review/c');
     await choose('More', 'Skip for now');
@@ -542,55 +551,104 @@ describe('the queue', () => {
   });
 });
 
-describe('the 57 rate box (D66)', () => {
-  const on57list = () => {
-    replies['GET /api/lists/rate57'] = {
+describe('the ticket boxes (D66, D79)', () => {
+  /** The boxes with these lists: the 57 one, and the Morning one when given. */
+  const lists = (rate57: string[], morning: string[] = []) => {
+    const entries = (names: string[]) => names.map((name) => ({ name, spellings: ['שופרסל'] }));
+    replies['GET /api/boxes'] = {
       status: 200,
-      body: [{ name: 'Ziv', spellings: ['שופרסל'] }],
+      body: [
+        { ...BOXES[0], entries: entries(morning) },
+        { ...BOXES[1], entries: entries(rate57) },
+      ],
     };
-    replies['GET /api/lists/workplace'] = { status: 200, body: [] };
   };
-  const box = () => container.querySelector<HTMLInputElement>('#f-rate57')!;
+  const box = (id: string) => container.querySelector<HTMLInputElement>(`#f-box-${id}`)!;
+  const ticked = () => ['b-am', 'b-57'].filter((id) => box(id).checked);
   const saveIt = async (t: TicketDetail) => {
     replies['PUT /api/tickets/t1'] = { status: 200, body: { ...t, status: 'verified' } };
     queue([]);
     await click('Correct, next');
-    return put()[0]!.body as { rate57: boolean };
+    return put()[0]!.body as { boxId: string | null };
   };
 
-  it('is ticked on a first check when the name and place are on the 57 list, with a note', async () => {
-    on57list();
+  it('shows a checkbox per box, in order, none ticked off any list', async () => {
+    await review(ticket({ workerName: 'Zohar' }));
+    const labels = [...container.querySelectorAll('label')]
+      .filter((l) => l.querySelector('input[id^="f-box-"]'))
+      .map((l) => l.textContent);
+    expect(labels).toEqual(['Morning', '57 rate']);
+    expect(ticked()).toEqual([]);
+    expect(text()).not.toContain('list:');
+  });
+
+  it("is ticked on a first check when the name and place are on one box's list, with a note", async () => {
+    lists(['Ziv']);
     const t = ticket({ workerName: 'Ziv' });
     await review(t);
-    expect(box().checked).toBe(true);
-    expect(text()).toContain('On the 57 list: untick it if this is someone else.');
-    expect((await saveIt(t)).rate57).toBe(true);
+    expect(ticked()).toEqual(['b-57']);
+    expect(text()).toContain('On the 57 rate list: untick it if this is someone else.');
+    expect(box('b-57').getAttribute('aria-describedby')).toBe('f-box-note');
+    expect((await saveIt(t)).boxId).toBe('b-57');
   });
 
-  it('keeps what was saved: an unticked ticket stays unticked, even with a question still open', async () => {
-    on57list();
-    const t = ticket({ workerName: 'Ziv', verifiedHow: null, rate57: false });
+  it('ticks none when two lists have the worker, and says to pick one', async () => {
+    lists(['Ziv'], ['Ziv']);
+    const t = ticket({ workerName: 'Ziv' });
     await review(t);
-    expect(box().checked).toBe(false);
-    expect((await saveIt(t)).rate57).toBe(false);
+    expect(ticked()).toEqual([]);
+    expect(text()).toContain(
+      'On the Morning and 57 rate lists: tick the right one, if any (only one can be ticked).',
+    );
+    await act(async () => box('b-am').click());
+    expect(ticked()).toEqual(['b-am']);
+    // The person chose: the note has done its job.
+    expect(text()).not.toContain('tick the right one');
+    expect((await saveIt(t)).boxId).toBe('b-am');
   });
 
-  it('is not ticked for a name that is not on the list, and the person can tick it', async () => {
+  it("ticks one box at most: the person's click moves the tick, and unticks it", async () => {
+    lists(['Ziv']);
+    const t = ticket({ workerName: 'Ziv' });
+    await review(t);
+    await act(async () => box('b-am').click());
+    expect(ticked()).toEqual(['b-am']);
+    await act(async () => box('b-am').click());
+    expect(ticked()).toEqual([]);
+    expect((await saveIt(t)).boxId).toBeNull();
+  });
+
+  it('keeps what was saved: an unticked ticket stays unticked, even on a list', async () => {
+    lists(['Ziv']);
+    const t = ticket({ workerName: 'Ziv', boxSaved: true, boxId: null });
+    await review(t);
+    expect(ticked()).toEqual([]);
+    expect(text()).not.toContain('On the 57 rate list');
+    expect((await saveIt(t)).boxId).toBeNull();
+  });
+
+  it('keeps a saved box when the ticket is opened again, though no list has it', async () => {
+    const t = ticket({ workerName: 'Zohar', boxSaved: true, boxId: 'b-am' });
+    await review(t);
+    expect(ticked()).toEqual(['b-am']);
+    expect((await saveIt(t)).boxId).toBe('b-am');
+  });
+
+  it('is not ticked for a name that is not on a list, and the person can tick it', async () => {
     const t = ticket({ workerName: 'Zohar' });
     await review(t);
-    expect(box().checked).toBe(false);
-    await act(async () => box().click());
-    expect(box().checked).toBe(true);
-    expect((await saveIt(t)).rate57).toBe(true);
+    await act(async () => box('b-57').click());
+    expect(ticked()).toEqual(['b-57']);
+    expect((await saveIt(t)).boxId).toBe('b-57');
   });
 
-  it('follows the list again when the name is changed in the form', async () => {
-    on57list();
-    const t = ticket({ workerName: 'Zohar', verifiedHow: 'confirmed', rate57: false });
+  it('follows the lists again when the name is changed in the form', async () => {
+    lists(['Ziv']);
+    const t = ticket({ workerName: 'Zohar', verifiedHow: 'confirmed', boxSaved: true });
     await review(t);
-    expect(box().checked).toBe(false);
+    expect(ticked()).toEqual([]);
     await type('Name in English', 'Ziv');
-    expect(box().checked).toBe(true);
+    expect(ticked()).toEqual(['b-57']);
   });
 });
 
@@ -656,7 +714,7 @@ describe('another ticket, typed in (D68)', () => {
       body: {
         workerName: 'Kwame',
         workplace: 'Golan Farm',
-        rate57: false,
+        boxId: null,
         shifts: [
           { id: 't1', version: 0, date: '02/11/26', hours: '7:30', accept: [] },
           { date: '03/11/26', hours: '8', accept: [] },
@@ -699,7 +757,9 @@ describe('another ticket, typed in (D68)', () => {
     await review(both);
     expect(text()).toContain('The paper really says this');
     await act(async () =>
-      container.querySelector<HTMLInputElement>('input[type="checkbox"]:not(#ff-rate57)')!.click(),
+      container
+        .querySelector<HTMLInputElement>('input[type="checkbox"]:not([id^="ff-box-"])')!
+        .click(),
     );
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[aria-label="Remove shift 2"]')!.click(),

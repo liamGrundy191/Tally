@@ -15,7 +15,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { FLAG_CODES, type FieldKey, formatMinutes, onRate57List } from '@tally/shared';
+import { FLAG_CODES, type FieldKey, boxesFor, formatMinutes } from '@tally/shared';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import {
@@ -36,6 +36,7 @@ import {
   type TicketFlag,
   type TicketPage,
   type TicketStatus,
+  type TicketBox,
   type ListEntry,
 } from '../api.ts';
 import { ErrorMessage } from '../pages/simple.tsx';
@@ -47,7 +48,7 @@ import { type SaveBody, TicketForm, controlOf, openFlags } from './TicketForm.ts
 const QUEUE: TicketStatus[] = ['needs_review', 'needs_manual_entry'];
 const PAGE_SIZE = 50;
 
-/** A ticket whose only question is about its workplace: answered on the Workplaces page (T2.4). */
+/** A ticket whose only question is about its workplace: answered on the month page (T2.4, D79). */
 const waitsForWorkplace = (flags: { code: string }[]) =>
   flags.length > 0 && flags.every((f) => f.code === 'WORKPLACE_SIMILAR');
 /** Another ticket (D68) waits while any of its shifts does. */
@@ -166,8 +167,13 @@ export function ReviewLayout() {
               {workplace ? (
                 <>
                   ; {workplace}
-                  {more} of them wait for a workplace answer (
-                  <Link to="/workplaces">Workplaces page</Link>)
+                  {more} of them wait for a workplace answer
+                  {month && month !== 'none' && (
+                    <>
+                      {' '}
+                      (<Link to={`/months/${month}#places`}>on the month page</Link>)
+                    </>
+                  )}
                 </>
               ) : null}
               .
@@ -394,10 +400,10 @@ export function ReviewTicket() {
     queryKey: ['lists', 'name'],
     queryFn: () => api('/api/lists/name'),
   });
-  // The 57 list ticks the 57 box (D66); the workplace list finds a place by any of its spellings.
-  const rate57 = useQuery<ListEntry[], ApiError>({
-    queryKey: ['lists', 'rate57'],
-    queryFn: () => api('/api/lists/rate57'),
+  // A box's list ticks its box (D66, D79); the workplace list finds a place by any of its spellings.
+  const boxes = useQuery<TicketBox[], ApiError>({
+    queryKey: ['boxes'],
+    queryFn: () => api('/api/boxes'),
   });
   const places = useQuery<ListEntry[], ApiError>({
     queryKey: ['lists', 'workplace'],
@@ -597,8 +603,9 @@ export function ReviewTicket() {
           <FreeFormForm
             ticket={t}
             names={offered}
-            on57={(name, place) => onRate57List(rate57.data ?? [], places.data ?? [], name, place)}
-            busy={busy || rate57.isLoading || places.isLoading}
+            boxes={boxes.data ?? []}
+            onLists={(name, place) => boxesFor(boxes.data ?? [], places.data ?? [], name, place)}
+            busy={busy || boxes.isLoading || places.isLoading}
             onSave={(body) => {
               setNotice(null);
               return saveOther.mutateAsync(body).catch(() => undefined); // shown by onError
@@ -610,9 +617,10 @@ export function ReviewTicket() {
           <TicketForm
             ticket={t}
             names={offered}
-            on57={(name, place) => onRate57List(rate57.data ?? [], places.data ?? [], name, place)}
-            // Not saved before the 57 list is known: the box would be left unticked (D66).
-            busy={busy || rate57.isLoading || places.isLoading}
+            boxes={boxes.data ?? []}
+            onLists={(name, place) => boxesFor(boxes.data ?? [], places.data ?? [], name, place)}
+            // Not saved before the boxes are known: a box would be left unticked (D66).
+            busy={busy || boxes.isLoading || places.isLoading}
             autoFocus={duplicates.length === 0}
             refocus={refocus}
             onSave={(body) => {

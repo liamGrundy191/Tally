@@ -1,5 +1,5 @@
-// The Workplaces page (section 9): each open month's "is this the same place?" questions (5.3),
-// then its workplaces. Only a person decides that two spellings are one place.
+// A month's workplaces, on its month page (section 9, D79): its "is this the same place?"
+// questions (5.3), then its workplaces. Only a person decides that two spellings are one place.
 import {
   Alert,
   Box,
@@ -14,12 +14,11 @@ import {
 } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
-import { api, type MonthDetail, useMonth, useMonths } from '../api.ts';
+import { Link, useLocation } from 'react-router';
+import { api, type MonthDetail, useMonth } from '../api.ts';
 import { ConfirmDialog } from '../review/Review.tsx';
-import { Lists } from './Lists.tsx';
-import { monthName, plural } from './Months.tsx';
-import { ErrorMessage, Page } from './simple.tsx';
+import { plural } from './Months.tsx';
+import { ErrorMessage } from './simple.tsx';
 
 type Question = MonthDetail['questions'][number];
 type Side = Question['groups'][number];
@@ -47,30 +46,7 @@ const oneName = (q: Question) => q.groups[0]!.keeps === q.groups[1]!.keeps;
 /** Equal answers, in sentence case so a Hebrew name inside reads as written. */
 const BUTTON = { flex: 1, textTransform: 'none' } as const;
 
-export function Workplaces() {
-  const months = useMonths();
-  if (months.error)
-    return <ErrorMessage message={months.error.message} retry={() => void months.refetch()} />;
-  if (!months.data) return <Typography>Loading the months…</Typography>;
-  // A month being closed takes no answers.
-  const open = months.data.filter((m) => m.status === 'open');
-  return (
-    <Page title="Workplaces">
-      {/* No month exists before the first upload, yet the lists should help its first reading. */}
-      {open.length === 0 && (
-        <>
-          <Typography>No open month.</Typography>
-          <Lists />
-        </>
-      )}
-      {open.map((m) => (
-        <MonthPlaces key={m.id} id={m.id} />
-      ))}
-    </Page>
-  );
-}
-
-function MonthPlaces({ id }: { id: string }) {
+export function MonthPlaces({ id }: { id: string }) {
   const month = useMonth(id);
   const client = useQueryClient();
   // What the dialog asks about; kept while it closes, so its text does not go blank.
@@ -78,6 +54,7 @@ function MonthPlaces({ id }: { id: string }) {
   const [sure, setSure] = useState(false);
   const section = useRef<HTMLDivElement>(null);
   const focusNext = useRef(false);
+  const { hash } = useLocation();
   const answer = useMutation({
     mutationFn: (a: Answer) =>
       api(`/api/flags/${a.flagId}/resolve`, 'POST', {
@@ -99,6 +76,11 @@ function MonthPlaces({ id }: { id: string }) {
     focusNext.current = false;
     section.current?.querySelector<HTMLElement>('[data-question], [data-none]')?.focus();
   }, [month.dataUpdatedAt]);
+  // Links from a ticket's workplace question land here (#places); the router does not scroll.
+  const loaded = Boolean(month.data);
+  useEffect(() => {
+    if (loaded && hash === '#places') section.current?.scrollIntoView();
+  }, [loaded, hash]);
   if (month.error)
     return <ErrorMessage message={month.error.message} retry={() => void month.refetch()} />;
   if (!month.data) return <Typography>Loading the month…</Typography>;
@@ -112,10 +94,7 @@ function MonthPlaces({ id }: { id: string }) {
   const tickets = places.reduce((n, w) => n + w.count, 0);
 
   return (
-    <Box sx={{ mb: 4 }} ref={section}>
-      <Typography variant="h5" component="h2" gutterBottom>
-        <Link to={`/months/${m.id}`}>{monthName(m)}</Link>
-      </Typography>
+    <Box id="places" ref={section}>
       {answer.error && (
         <Alert
           severity="error"
@@ -161,13 +140,7 @@ function MonthPlaces({ id }: { id: string }) {
             {q.groups.map((g, i) => (
               <Typography key={g.id}>
                 {sameName(q) ? `Place ${i + 1}` : <bdi>{g.name}</bdi>}:{' '}
-                {g.tickets === 0 ? (
-                  'morning hours only, no tickets.'
-                ) : (
-                  <>
-                    {plural(g.tickets, 'ticket')}, written as {spelled(g.spellings)}.
-                  </>
-                )}{' '}
+                {plural(g.tickets, 'ticket')}, written as {spelled(g.spellings)}.{' '}
                 {g.ticketId && <Link to={`/months/${m.id}/check/${g.ticketId}`}>See a ticket</Link>}
               </Typography>
             ))}
@@ -214,8 +187,8 @@ function MonthPlaces({ id }: { id: string }) {
         ))}
       </Stack>
       <Typography sx={{ mt: 3 }}>
-        {plural(tickets, 'ticket')} in {plural(places.length, 'workplace')}.{' '}
-        <Link to="/lists">The spelling lists</Link> have their own page.
+        {plural(tickets, 'ticket')} in {plural(places.length, 'workplace')}. The spelling lists are
+        on the <Link to="/settings">Settings</Link> page.
       </Typography>
       {places.length > 0 && (
         <Table size="small">

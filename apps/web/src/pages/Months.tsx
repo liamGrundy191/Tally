@@ -12,7 +12,6 @@ import {
   FormControlLabel,
   List,
   ListItem,
-  MenuItem,
   Paper,
   Table,
   TableBody,
@@ -31,16 +30,13 @@ import {
   todayIn,
   warnFrom,
 } from '@tally/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import {
   api,
-  ApiError,
   download,
   type Counts,
-  type ListEntry,
-  type MonthDetail,
   type MonthSummary,
   type MonthTicket,
   type TicketStatus,
@@ -53,6 +49,7 @@ import {
 } from '../api.ts';
 import { dayOf } from '../review/flags.tsx';
 import { ConfirmDialog, REMOVE } from '../review/Review.tsx';
+import { MonthPlaces } from './MonthPlaces.tsx';
 import { ErrorMessage, Page, dateInIsrael } from './simple.tsx';
 
 const STATUS: Record<TicketStatus, string> = {
@@ -494,114 +491,6 @@ function TicketRows(props: {
 const matches = (search: string, ...texts: string[]) =>
   texts.some((x) => x.toLowerCase().includes(search.trim().toLowerCase()));
 
-/** Hours from the separate morning source, typed per place (D66): only the Excel's בוקר column. */
-function MorningHours({ m }: { m: MonthDetail }) {
-  const client = useQueryClient();
-  const list = useQuery<ListEntry[], ApiError>({
-    queryKey: ['lists', 'workplace'],
-    queryFn: () => api('/api/lists/workplace'),
-  });
-  const [place, setPlace] = useState('');
-  const [hours, setHours] = useState('');
-  const refresh = () => void client.invalidateQueries({ queryKey: ['months'] });
-  const add = useMutation({
-    mutationFn: () => api(`/api/months/${m.id}/morning`, 'POST', { place, hours }),
-    onSuccess: () => {
-      setHours('');
-      refresh();
-    },
-  });
-  const [removing, setRemoving] = useState<MonthDetail['morning'][number] | null>(null);
-  const remove = useMutation({
-    mutationFn: (entry: string) => api(`/api/months/${m.id}/morning/${entry}`, 'DELETE'),
-    onSettled: () => {
-      setRemoving(null);
-      refresh();
-    },
-  });
-  // The workplace list's places and the month's own, each once.
-  const choices = [
-    ...new Set([...(list.data ?? []).map((e) => e.name), ...m.workplaces.map((w) => w.name)]),
-  ].sort((a, b) => a.localeCompare(b));
-  const asHours = (minutes: number) =>
-    `${minutes / 60} hours (${Math.floor(minutes / 60)} h ${minutes % 60} min)`;
-  return (
-    <Section n={2} title="Add morning hours">
-      <Typography>
-        Hours from the morning list, which has no tickets. They go in the Excel's בוקר column, next
-        to their workplace, and are deleted when the month is closed.
-      </Typography>
-      {m.morning.length > 0 && (
-        <List dense>
-          {m.morning.map((e) => (
-            <ListItem
-              key={e.id}
-              secondaryAction={
-                <Button color="error" disabled={remove.isPending} onClick={() => setRemoving(e)}>
-                  Remove
-                </Button>
-              }
-            >
-              <span dir="auto">{e.place}</span>: {asHours(e.minutes)}
-            </ListItem>
-          ))}
-        </List>
-      )}
-      <ConfirmDialog
-        open={removing !== null}
-        title="Remove these morning hours?"
-        text={
-          removing && (
-            <>
-              <span dir="auto">{removing.place}</span>: {asHours(removing.minutes)}. They leave the
-              Excel's בוקר column.
-            </>
-          )
-        }
-        confirm="Remove"
-        busy={remove.isPending}
-        onConfirm={() => remove.mutate(removing!.id)}
-        onClose={() => setRemoving(null)}
-      />
-      <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'flex-start', mt: 2 }}>
-        <TextField
-          select
-          label="Workplace"
-          value={place}
-          onChange={(e) => setPlace(e.target.value)}
-          sx={{ minWidth: 240 }}
-        >
-          {choices.map((c) => (
-            <MenuItem key={c} value={c} dir="auto">
-              {c}
-            </MenuItem>
-          ))}
-        </TextField>
-        <TextField
-          label="Hours, e.g. 37.5"
-          value={hours}
-          onChange={(e) => setHours(e.target.value)}
-          slotProps={{ htmlInput: { inputMode: 'decimal', dir: 'ltr' } }}
-          sx={{ width: 180 }}
-        />
-        <Button
-          variant="contained"
-          disabled={!place || !hours.trim() || add.isPending}
-          onClick={() => add.mutate()}
-          sx={{ mt: 1 }}
-        >
-          Add
-        </Button>
-      </Box>
-      {(add.error || remove.error) && (
-        <Alert severity="error" sx={{ mt: 2 }}>
-          {(add.error ?? remove.error)!.message}
-        </Alert>
-      )}
-    </Section>
-  );
-}
-
 export function Month() {
   const { id } = useParams();
   const month = useMonth(id!);
@@ -739,9 +628,13 @@ export function Month() {
             are left out of the downloads.
           </Typography>
         )}
-        {m.notes.rate57Unticked.map((n) => (
+        {m.notes.boxUnticked.map((n) => (
           <Alert key={n.ticketId} severity="info" sx={{ mt: 1 }}>
-            {n.name} at {n.place} is on the 57 list, but this ticket is not ticked 57.{' '}
+            {n.name} at <bdi>{n.place}</bdi> is on the{' '}
+            {n.boxes.length === 1
+              ? `${n.boxes[0]} list`
+              : `${n.boxes.slice(0, -1).join(', ')} and ${n.boxes.at(-1)} lists`}
+            , but this ticket is not ticked {n.boxes.length === 1 ? 'with it' : 'with any of them'}.{' '}
             <Link to={`/months/${m.id}/check/${n.ticketId}`}>Open the ticket</Link>
           </Alert>
         ))}
@@ -764,7 +657,7 @@ export function Month() {
             </Button>
           )}
           {m.questions.length > 0 && (
-            <Button variant="outlined" component={Link} to="/workplaces">
+            <Button variant="outlined" component={Link} to={`/months/${m.id}#places`}>
               Answer workplace questions
             </Button>
           )}
@@ -772,7 +665,9 @@ export function Month() {
       </Section>
       {m.status === 'open' && (
         <>
-          <MorningHours m={m} />
+          <Section n={2} title="Workplaces">
+            <MonthPlaces id={m.id} />
+          </Section>
           <Section n={3} title="Download the files">
             <Typography>
               {plural(m.tickets.verified, 'ticket')} ready for the Excel

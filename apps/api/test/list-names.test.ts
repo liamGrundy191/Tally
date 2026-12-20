@@ -1,6 +1,6 @@
 // D78: every place shows by its workplace-list name (the first Hebrew spelling on its line), in the
-// Excel's sheets and totals, the removed sheet, the workplace PDFs, the month page and the morning
-// hours. A place first written another way ("Zoot") takes the list's name, and two places the list
+// Excel's sheets and totals, the removed sheet, the workplace PDFs, and the month page.
+// A place first written another way ("Zoot") takes the list's name, and two places the list
 // gives one name are asked about. Names here are invented.
 import type { INestApplication } from '@nestjs/common';
 import { imageToJpeg, pdfToImages } from '@tally/shared/imaging';
@@ -118,7 +118,6 @@ describe.skipIf(!databaseUrl || !storageConfigured)('places by their list name (
   });
 
   beforeEach(async () => {
-    await prisma.morningHours.deleteMany();
     await prisma.upload.deleteMany();
     await prisma.workplaceGroup.deleteMany();
     await prisma.listEntry.deleteMany();
@@ -185,7 +184,6 @@ describe.skipIf(!databaseUrl || !storageConfigured)('places by their list name (
       totals: rows.map((r) => ({
         place: r.getCell(1).value,
         regular: (r.getCell(2).value as { formula?: string } | null)?.formula ?? null,
-        morning: r.getCell(3).value,
       })),
       workers: (sheet: string) => {
         const s = book.getWorksheet(sheet)!;
@@ -329,44 +327,6 @@ describe.skipIf(!databaseUrl || !storageConfigured)('places by their list name (
     expect((await month()).workplaces[0].name).toBe('Zoot');
   });
 
-  it('puts morning hours typed for the list name, or a spelling, into the place first written in English', async () => {
-    await ticket('Zoot');
-    await organiser.organise(monthId);
-    await putList('קנטה = Zoot');
-    const path = `/api/months/${monthId}/morning`;
-    expect((await owner.send('POST', path, { place: 'קנטה', hours: '2' })).status).toBe(204);
-    expect((await owner.send('POST', path, { place: 'ZOOT', hours: '1' })).status).toBe(204);
-    expect(await prisma.workplaceGroup.count({ where: { monthId } })).toBe(1);
-    const m = await month();
-    expect(m.morning.map((e: { place: string }) => e.place)).toEqual(['קנטה', 'קנטה']);
-    const x = await excel();
-    expect(x.totals).toHaveLength(1);
-    expect(x.totals[0]).toMatchObject({ place: 'קנטה', morning: 3 });
-  });
-
-  it('asks about a place holding only morning hours that the list gives the name of another', async () => {
-    await ticket('Zoot');
-    await organiser.organise(monthId);
-    const path = `/api/months/${monthId}/morning`;
-    // Typed before the list knew קנטה: a place of its own, with no tickets.
-    expect((await owner.send('POST', path, { place: 'קנטה', hours: '2' })).status).toBe(204);
-    await putList('קנטה = Zoot');
-    const [flag] = await openSimilar();
-    expect(flag).toBeDefined();
-    const card = (await month()).questions[0];
-    expect(card.groups.map((g: { tickets: number }) => g.tickets).sort()).toEqual([0, 1]);
-    const resolved = await owner.send('POST', `/api/flags/${flag!.id}/resolve`, {
-      decision: 'same_place',
-      keepGroupId: card.groups[0].id,
-    });
-    expect(resolved.status).toBe(204);
-    // One place now: more morning hours join it, and the totals sheet has one row.
-    expect((await owner.send('POST', path, { place: 'קנטה', hours: '1' })).status).toBe(204);
-    const x = await excel();
-    expect(x.totals).toHaveLength(1);
-    expect(x.totals[0]).toMatchObject({ place: 'קנטה', morning: 3 });
-  });
-
   it('lists removed tickets under the list name', async () => {
     const kept = await ticket('Zoot');
     await organiser.organise(monthId);
@@ -431,17 +391,6 @@ describe.skipIf(!databaseUrl || !storageConfigured)('places by their list name (
       expect(x.places).toEqual(['קנטה']);
       expect(x.workers('קנטה')).toEqual(['Dana', 'Kwame']);
     });
-  });
-
-  it('refuses morning hours for a name two places show; one place with it takes them', async () => {
-    const { q } = await twoPlacesOneName();
-    await owner.send('POST', `/api/flags/${q.flagId}/resolve`, { decision: 'different_place' });
-    const path = `/api/months/${monthId}/morning`;
-    const res = await owner.send('POST', path, { place: 'קנטה', hours: '2' });
-    expect(res.status).toBe(400);
-    expect(JSON.stringify(res.body)).toContain('both named קנטה');
-    expect(await prisma.morningHours.count()).toBe(0);
-    expect(await prisma.workplaceGroup.count({ where: { monthId } })).toBe(2);
   });
 
   it('asks in every open month after a "same place" adds a spelling to the list', async () => {

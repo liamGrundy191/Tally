@@ -96,7 +96,8 @@ const TICKET = {
   endMinutes: true,
   totalMinutes: true,
   totalFromMath: true,
-  rate57: true,
+  boxId: true,
+  boxSaved: true,
   excludedReason: true,
   replacedById: true,
   createdAt: true,
@@ -289,7 +290,7 @@ export class TicketsService {
       const line = await this.prepare(tx, body.values, body.workerName, body.accept, false);
       const t = await this.locked(tx, id, body.version, line.target?.id);
       if (t.freeForm) throw new BadRequestException(OTHER_TICKET);
-      return this.apply(tx, userId, t, body.version, line, body.rate57, false);
+      return this.apply(tx, userId, t, body.version, line, body.boxId, false);
     }, LONG);
     for (const m of months) await this.organiser.organise(m);
     return this.get(id);
@@ -389,7 +390,7 @@ export class TicketsService {
             },
             include: { month: true, flags: { where: { resolvedAt: null } } },
           }));
-        for (const m of await this.apply(tx, userId, t, t.version, lines[i]!, body.rate57, true)) {
+        for (const m of await this.apply(tx, userId, t, t.version, lines[i]!, body.boxId, true)) {
           months.add(m);
         }
         saved.push(t.id);
@@ -459,11 +460,21 @@ export class TicketsService {
     t: Awaited<ReturnType<typeof this.locked>>,
     version: number,
     line: Awaited<ReturnType<typeof this.prepare>>,
-    rate57: boolean,
+    boxId: string | null,
     typed: boolean,
   ) {
     const { fields, workerName, accepted, flags, target } = line;
     const id = t.id;
+    // The box must still exist (D79); FOR SHARE holds off its deletion until this save is done.
+    if (boxId) {
+      const found = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "TicketBox" WHERE "id" = ${boxId}::uuid FOR SHARE`;
+      if (found.length === 0) {
+        throw new ConflictException(
+          'That box was removed on the Settings page. Reload the ticket and save it again.',
+        );
+      }
+    }
     // Only a warning the person was shown can be confirmed: a new one waits for the next save.
     // `t.flags` are the open ones: a warning already answered cannot be confirmed again.
     if ([...accepted].some((code) => !t.flags.some((f) => f.code === code && !f.resolvedAt))) {
@@ -591,7 +602,8 @@ export class TicketsService {
       endMinutes: fields.endMinutes,
       totalMinutes: fields.totalMinutes,
       totalFromMath: t.totalFromMath && !changed.includes('totalWorked'),
-      rate57,
+      boxId,
+      boxSaved: true,
       ...((monthChanged || changed.includes('workplace')) && { workplaceGroupId: null }),
       status,
       verifiedHow: stillOpen
@@ -755,8 +767,9 @@ export class TicketsService {
         monthId: null,
         workplaceGroupId: null,
         verifiedHow: null,
-        // The new reading is checked afresh: the 57 list ticks it again, a person decides (D66).
-        rate57: null,
+        // The new reading is checked afresh: a box's list ticks it again, a person decides (D66, D79).
+        boxId: null,
+        boxSaved: false,
         readRound: { increment: 1 },
       });
       // shortcut: an older reading job of this upload that pg-boss retries at this moment could

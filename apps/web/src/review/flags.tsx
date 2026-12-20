@@ -122,7 +122,12 @@ export function reason(flag: TicketFlag, ticket?: TicketDetail): ReactNode {
       return (
         <>
           This workplace is written like another one. Answer whether they are the same place on the{' '}
-          <Link to="/workplaces">Workplaces page</Link>.
+          {ticket?.monthId ? (
+            <Link to={`/months/${ticket.monthId}#places`}>month page</Link>
+          ) : (
+            'month page'
+          )}
+          .
         </>
       );
     case 'WORKPLACE_NOT_ON_LIST': {

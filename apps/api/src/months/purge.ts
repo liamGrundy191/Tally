@@ -21,20 +21,19 @@ type Tx = Prisma.TransactionClient;
 const BATCH = 1000;
 
 /**
- * When the month last changed: its tickets and places (both files), and its morning hours and
- * removals (the Excel only). The month's own time stands for what leaves no row behind.
+ * When the month last changed: its tickets and places (both files), and its removals and box
+ * changes (the Excel only). The month's own time stands for what leaves no row behind.
  */
 async function lastChange(tx: Prisma.TransactionClient, monthId: string, monthActivity: Date) {
-  const [t, g, m] = await Promise.all([
+  const [t, g] = await Promise.all([
     tx.ticket.aggregate({ where: { monthId }, _max: { updatedAt: true } }),
     tx.workplaceGroup.aggregate({ where: { monthId }, _max: { updatedAt: true } }),
-    tx.morningHours.aggregate({ where: { monthId }, _max: { updatedAt: true } }),
   ]);
   const max = (...ds: (Date | null | undefined)[]) =>
     new Date(Math.max(0, ...ds.map((d) => d?.getTime() ?? 0)));
   const tickets = max(t._max.updatedAt, g._max.updatedAt);
   // A ticket that left the month (the month's own time) is in the old PDFs too.
-  return { pdfs: max(tickets, monthActivity), any: max(tickets, m._max.updatedAt, monthActivity) };
+  return { pdfs: max(tickets, monthActivity), any: max(tickets, monthActivity) };
 }
 
 @Injectable()
@@ -261,11 +260,16 @@ export class Purger {
   private async dropListsIfIdle(tx: Tx) {
     await lockList(tx, 'names');
     await lockList(tx, 'workplaces');
+    await lockList(tx, 'boxes');
     const busy =
       (await tx.month.count({ where: { status: 'open' } })) +
       (await tx.ticket.count({ where: { status: 'processing' } })) +
       (await tx.upload.count({ where: { s3KeyOriginal: { not: null } } }));
-    if (busy === 0) await tx.listEntry.deleteMany();
+    // Box lists hold workers' names too; the boxes themselves (labels) stay (D79).
+    if (busy === 0) {
+      await tx.listEntry.deleteMany();
+      await tx.boxEntry.deleteMany();
+    }
   }
 
   /**

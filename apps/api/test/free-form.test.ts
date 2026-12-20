@@ -261,19 +261,21 @@ describe.skipIf(!databaseUrl || !storageConfigured)('other tickets, typed in (D6
     expect(s!.flags.map((f) => f.code)).toContain('POSSIBLE_DUPLICATE');
   });
 
-  it('pre-ticks nothing by itself: the 57 box is what the person saved, on every shift', async () => {
+  it('pre-ticks nothing by itself: the box is what the person saved, on every shift', async () => {
     const t = await other();
+    const box = await prisma.ticketBox.findFirstOrThrow({ where: { heading: '*57' } });
     await save(
       t.id,
       [
         { ...head(t), date: '02/11/26', hours: '8' },
         { date: '03/11/26', hours: '8' },
       ],
-      {
-        rate57: true,
-      },
+      { boxId: box.id },
     );
-    expect((await rows()).map((r) => r.rate57)).toEqual([true, true]);
+    expect((await rows()).map((r) => [r.boxId, r.boxSaved])).toEqual([
+      [box.id, true],
+      [box.id, true],
+    ]);
   });
 
   it('removes the whole scan, is never read again, and keeps to its own form', async () => {

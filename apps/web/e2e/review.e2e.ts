@@ -1,5 +1,5 @@
 // T2.3 and T2.4 "Done when": a person reviews the three flagged fixture tickets with the keyboard
-// only, and answers a workplace question on the Workplaces page. The tickets are seeded by
+// only, and answers a workplace question on the month page (D79). The tickets are seeded by
 // apps/api/test/e2e-seed.test.ts (pnpm e2e): a disputed reading, a crossed-out ticket and one the
 // reader could not read. Names are invented.
 import { type Page, expect, test } from '@playwright/test';
@@ -20,14 +20,14 @@ const YESTERDAY = day.toLocaleDateString('en-GB', {
 const MONTH = day.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 /** Presses Tab until the focused element is the one named, as a keyboard user would. */
-async function tabTo(page: Page, name: string) {
+async function tabTo(page: Page, name: string, back = false) {
   for (let i = 0; i < 40; i++) {
     const here = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement | null;
       return el?.getAttribute('aria-label') ?? el?.textContent?.trim() ?? '';
     });
     if (here === name) return;
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(back ? 'Shift+Tab' : 'Tab');
   }
   throw new Error(`Tab never reached "${name}"`);
 }
@@ -109,7 +109,7 @@ test('reviews the three fixture tickets and answers a workplace question, keyboa
   await page.keyboard.press('Enter');
   await expect(page.getByText('1 workplace question to answer')).toBeVisible();
 
-  // 4. The Workplaces page: "same place", after "Are you sure?" with Cancel focused.
+  // 4. The month page's workplace questions: "same place", after "Are you sure?" with Cancel focused.
   await tabTo(page, 'Answer workplace questions');
   await page.keyboard.press('Enter');
   await expect(page.getByText(/^Is .+ the same place as .+\?$/)).toBeVisible();
@@ -123,9 +123,7 @@ test('reviews the three fixture tickets and answers a workplace question, keyboa
   await expect(page.getByText('No workplace questions to answer.')).toBeFocused();
 
   // 5. One place now: the two tickets of one worker and day ask whether they are one shift.
-  await tabTo(page, MONTH);
-  await page.keyboard.press('Enter');
-  await tabTo(page, 'Check next');
+  await tabTo(page, 'Check next', true);
   await page.keyboard.press('Enter');
   await expect(page.getByText('Is it the same shift?')).toBeVisible();
   await tabTo(page, 'Keep both');
@@ -138,7 +136,7 @@ test('reviews the three fixture tickets and answers a workplace question, keyboa
   await expect(page.getByText(/2 tickets ready for the Excel; 1 removed/)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'שופרסל', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'שופר סל', exact: true })).toHaveCount(0);
-  await tabTo(page, 'Spelling lists');
+  await tabTo(page, 'Settings');
   await page.keyboard.press('Enter');
   await expect(page.getByLabel('Workplace list')).toHaveValue('שופרסל = שופר סל');
 });

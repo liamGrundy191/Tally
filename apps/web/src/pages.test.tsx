@@ -14,7 +14,6 @@ import {
   replies,
   REVIEWER,
   settle,
-  type,
   text,
   url,
   useFakeApi,
@@ -105,12 +104,12 @@ describe('the months page', () => {
 });
 
 describe('the top bar and the main page (T5.2)', () => {
-  it('opens on Add tickets, with Months and Spelling lists beside it', async () => {
+  it('opens on Add tickets, with Months and Settings beside it', async () => {
     replies['GET /api/months'] = { status: 200, body: [] };
     await open('/');
     expect(container.querySelector('h1')?.textContent).toBe('Add tickets');
     const bar = [...container.querySelectorAll('header a')].map((a) => a.textContent);
-    expect(bar).toEqual(expect.arrayContaining(['Add tickets', 'Months', 'Spelling lists']));
+    expect(bar).toEqual(expect.arrayContaining(['Add tickets', 'Months', 'Settings']));
     expect(bar).not.toContain('Home');
     await click('Months');
     expect(url()).toBe('/months');
@@ -155,6 +154,7 @@ describe('the month page', () => {
           {
             groupId: 'g1',
             name: 'עינב',
+            spellings: ['עינב'],
             rows: [
               {
                 name: 'Yael',
@@ -165,11 +165,10 @@ describe('the month page', () => {
               ticket('t3', { workerName: null, totalMinutes: null, status: 'needs_review' }),
             ],
           },
-          { groupId: 'g2', name: 'Empty place', rows: [], unnamed: [] },
+          { groupId: 'g2', name: 'Empty place', spellings: [], rows: [], unnamed: [] },
         ],
         questions: [],
-        morning: [],
-        notes: { rate57Unticked: [], sameName: [] },
+        notes: { boxUnticked: [], sameName: [] },
       },
     };
     await open('/months/m-nov');
@@ -299,80 +298,68 @@ describe('the month page', () => {
       {
         groupId: 'g1',
         name: 'עינב',
+        spellings: ['עינב'],
         rows: [{ name: 'Yael', tickets: [ticket('t1')] }],
         unnamed: [],
       },
       {
         groupId: 'g2',
         name: 'Golan Farm',
+        spellings: ['Golan Farm'],
         rows: [{ name: 'Kwame', tickets: [ticket('t2', { status: 'needs_review' })] }],
         unnamed: [],
       },
     ],
     questions: [],
-    morning: [],
-    notes: { rate57Unticked: [], sameName: [] },
+    notes: { boxUnticked: [], sameName: [] },
   };
 
-  it('lists the morning hours, adds one for a place, and removes one (D66)', async () => {
-    replies['GET /api/months/m-nov'] = {
-      status: 200,
-      body: { ...SMALL, morning: [{ id: 'e1', groupId: 'g1', place: 'עינב', minutes: 2250 }] },
-    };
-    replies['GET /api/lists/workplace'] = {
-      status: 200,
-      body: [{ name: 'מאפייה', spellings: [] }],
-    };
-    replies['POST /api/months/m-nov/morning'] = { status: 204 };
-    replies['DELETE /api/months/m-nov/morning/e1'] = { status: 204 };
+  it('shows the workplaces section, and no morning hours to type (D79)', async () => {
+    replies['GET /api/months/m-nov'] = { status: 200, body: SMALL };
     await open('/months/m-nov');
-    expect(text()).toContain('Add morning hours');
-    expect(text()).toContain('עינב: 37.5 hours (37 h 30 min)');
-    // The list's places and the month's, to choose from.
-    await act(async () => {
-      container
-        .querySelector<HTMLElement>('[role="combobox"]')!
-        .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    });
-    const options = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent);
-    expect(options).toEqual(expect.arrayContaining(['מאפייה', 'עינב', 'Golan Farm']));
-    await act(async () =>
-      (
-        [...document.querySelectorAll('[role="option"]')].find(
-          (o) => o.textContent === 'מאפייה',
-        ) as HTMLElement
-      ).click(),
-    );
-    await settle();
-    await type('Hours, e.g. 37.5', '4.25');
-    await click('Add');
-    expect(calls.find((c) => c.method === 'POST')!.body).toEqual({
-      place: 'מאפייה',
-      hours: '4.25',
-    });
-    await click('Remove');
-    // It asks first: nothing is removed until confirmed.
-    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
-    expect(document.body.textContent).toContain('Remove these morning hours?');
-    await act(async () => dialogButton('Remove')!.click());
-    await settle();
-    expect(calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/morning/e1'))).toBe(true);
+    expect(container.querySelector('#places')).not.toBeNull();
+    expect(text()).toContain('Workplaces');
+    expect(text()).toContain('No workplace questions to answer.');
+    expect(text()).toContain('2 tickets in 2 workplaces');
+    expect(text()).not.toContain('morning hours');
+    expect(text()).not.toContain('Add morning hours');
   });
 
-  it('notes a ticket on the 57 list that is not ticked, and a name written two ways (D66)', async () => {
+  it("notes a ticket on a box's list that is not ticked, and a name written two ways (D66, D79)", async () => {
     replies['GET /api/months/m-nov'] = {
       status: 200,
       body: {
         ...SMALL,
         notes: {
-          rate57Unticked: [{ ticketId: 't1', name: 'Yael', place: 'עינב' }],
+          boxUnticked: [
+            { ticketId: 't1', name: 'Yael', place: 'עינב', boxes: ['57 rate'] },
+            { ticketId: 't2', name: 'Kwame', place: 'Golan Farm', boxes: ['Morning', '57 rate'] },
+            { ticketId: 't3', name: 'Dana', place: 'עינב', boxes: ['Morning', 'Night', '57 rate'] },
+          ],
           sameName: [{ name: 'Kwame', place: 'Golan Farm' }],
         },
       },
     };
     await open('/months/m-nov');
-    expect(text()).toContain('Yael at עינב is on the 57 list, but this ticket is not ticked 57.');
-    expect(button('Open the ticket')?.getAttribute('href')).toBe('/months/m-nov/check/t1');
+    expect(text()).toContain(
+      'Yael at עינב is on the 57 rate list, but this ticket is not ticked with it.',
+    );
+    expect(text()).toContain(
+      'Kwame at Golan Farm is on the Morning and 57 rate lists, but this ticket is not ticked with any of them.',
+    );
+    expect(text()).toContain(
+      'Dana at עינב is on the Morning, Night and 57 rate lists, but this ticket is not ticked with any of them.',
+    );
+    const links = [...container.querySelectorAll('a')].filter(
+      (a) => a.textContent === 'Open the ticket',
+    );
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      '/months/m-nov/check/t1',
+      '/months/m-nov/check/t2',
+      '/months/m-nov/check/t3',
+    ]);
+    // The place is Hebrew inside an English sentence: it reads right to left.
+    expect(links[0]!.parentElement!.querySelector('bdi')?.textContent).toBe('עינב');
     expect(text()).toContain('the name Kwame is written in different ways');
   });
 
@@ -415,6 +402,7 @@ describe('the month page', () => {
           {
             groupId: 'g1',
             name: 'עינב',
+            spellings: ['עינב'],
             rows: [{ name: 'Yael', tickets: [ticket('t1', { freeForm: true })] }],
             unnamed: [],
           },
@@ -433,13 +421,16 @@ describe('the month page', () => {
       body: { message: 'Someone else changed this ticket. Reload it.' },
     };
     await open('/months/m-nov');
+    const loads = () => calls.filter((c) => c.path === '/api/months/m-nov').length;
+    const before = loads();
     await click('Remove');
     expect(document.body.textContent).toContain('Remove this ticket?');
     await act(async () => dialogButton('Remove')!.click());
     await settle();
     expect(calls.find((c) => c.path === '/api/tickets/t1/exclude')!.body).toEqual({ version: 2 });
     expect(text()).toContain('Someone else changed this ticket. Reload it.');
-    expect(calls.filter((c) => c.path === '/api/months/m-nov').length).toBe(2);
+    // Asked again once after the refusal.
+    expect(loads()).toBe(before + 1);
   });
 
   it('shows the server message for a month that does not exist', async () => {
@@ -1065,8 +1056,7 @@ describe('closing a month', () => {
     ...NOVEMBER,
     workplaces: [],
     questions: [],
-    morning: [],
-    notes: { rate57Unticked: [], sameName: [] },
+    notes: { boxUnticked: [], sameName: [] },
   };
   const typeInDialog = async (value: string) => {
     const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[type="text"]')!;

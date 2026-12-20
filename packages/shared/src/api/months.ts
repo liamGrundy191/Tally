@@ -4,24 +4,30 @@ import { z } from 'zod';
 /** The month's name as typed in the Close window ("November 2026"), checked again by the server. */
 export const closeMonthSchema = z.object({ name: z.string().max(50) });
 
-/** Morning hours for one place (D66): the place as chosen, the hours as typed ("37.5"). */
-export const addMorningSchema = z.object({
-  place: z.string().trim().min(1, 'Choose the workplace.').max(200),
-  hours: z.string().trim().max(10),
-});
+/** Fixed Excel headings a box's heading may not take (D79): it would read as one of them. */
+export const FIXED_HEADINGS = [
+  'מקום עבודה',
+  'רגיל',
+  'עובד',
+  'סה"כ',
+  'סה"כ שעות',
+  'שמות',
+  'לא נכללו',
+];
+export const MAX_BOXES = 10;
+/** Box names and headings compared ignoring capitals and spaces, as a reader of the Excel would. */
+export const headingKey = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
-/**
- * Hours as typed ("37.5", "4.25", "37:30", "37.00") as exact minutes, or null. A decimal must end
- * in .0, .00, .5, .25, .50 or .75: "7.30" or "7.3" is often written for 7:30 but would read as 7 h 18 min, so it
- * is asked, never guessed. Durations are whole minutes and are never rounded.
- */
-export function hoursToMinutes(text: string): number | null {
-  const t = text.trim();
-  const clock = /^(\d{1,3}):([0-5]\d)$/.exec(t);
-  const minutes = clock
-    ? Number(clock[1]) * 60 + Number(clock[2])
-    : /^\d{1,3}(?:[.,](?:0|00|5|50|25|75))?$/.test(t)
-      ? Math.round(Number(t.replace(',', '.')) * 60) // exact: quarters of an hour only
-      : null;
-  return minutes !== null && minutes > 0 ? minutes : null;
-}
+/** A ticket box as typed on the Settings page (D79): its label and its Excel heading. */
+export const boxSchema = z.object({
+  name: z.string().trim().min(1, 'Type the box name.').max(30, 'At most 30 characters.'),
+  heading: z
+    .string()
+    .trim()
+    .min(1, 'Type the Excel column heading.')
+    .max(20, 'At most 20 characters.')
+    .refine(
+      (h) => !FIXED_HEADINGS.some((f) => headingKey(f) === headingKey(h)),
+      'The Excel already has a column of that name.',
+    ),
+});

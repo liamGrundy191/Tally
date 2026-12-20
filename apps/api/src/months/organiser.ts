@@ -43,7 +43,7 @@ export const lockMonth = (tx: Tx, monthId: string) =>
   tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${monthId}))`;
 
 /** One change at a time to the names list or the workplace list (5.4): none is lost. */
-export const lockList = (tx: Tx, list: 'names' | 'workplaces') =>
+export const lockList = (tx: Tx, list: 'names' | 'workplaces' | 'boxes') =>
   tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${list}))`;
 
 /** A worker's row: names compared as rows are (5.2), in the hours and on the names sheet. */
@@ -208,20 +208,14 @@ export class Organiser {
   private async askSamePlace(tx: Tx, monthId: string) {
     const all = await tx.workplaceGroup.findMany({
       where: { monthId },
-      include: {
-        _count: {
-          select: { tickets: { where: { status: { not: 'excluded' } } }, morningHours: true },
-        },
-      },
+      include: { _count: { select: { tickets: { where: { status: { not: 'excluded' } } } } } },
     });
     const top = finalGroups(all);
     const unmerged = all.filter((g) => g.mergedIntoId === null);
     const groups = unmerged.filter((g) => g._count.tickets > 0);
-    // A place holding only morning hours is a totals row too: it can share a name (D78).
-    const rowed = unmerged.filter((g) => g._count.tickets > 0 || g._count.morningHours > 0);
     // A place whose tickets were all corrected, removed or read again is no longer asked about,
     // nor are two places a person already made one (a question stored before T2.4's fix).
-    const empty = new Set(unmerged.filter((g) => !rowed.includes(g)).map((g) => g.id));
+    const empty = new Set(unmerged.filter((g) => g._count.tickets === 0).map((g) => g.id));
     const stale = (
       await tx.flag.findMany({
         where: { code: 'WORKPLACE_SIMILAR', resolvedAt: null, ticket: { monthId } },
@@ -235,8 +229,8 @@ export class Organiser {
     // two sheets of one name: a person answers whether they are one place (D78).
     const named = await placeNamer(tx);
     const shown = (g: (typeof groups)[number]) => normaliseName(named(g.displayName));
-    const sameName = rowed.flatMap((g, i) =>
-      rowed
+    const sameName = groups.flatMap((g, i) =>
+      groups
         .slice(i + 1)
         .filter((h) => shown(h) === shown(g))
         .map((h) => [g.id, h.id] as [string, string]),
@@ -257,7 +251,7 @@ export class Organiser {
       });
       if (answered) continue;
       const names = Object.fromEntries(
-        rowed.filter((g) => g.id === a || g.id === b).map((g) => [g.id, g.displayName]),
+        groups.filter((g) => g.id === a || g.id === b).map((g) => [g.id, g.displayName]),
       );
       const tickets = await tx.ticket.findMany({
         where: { workplaceGroupId: { in: groups2 }, status: { not: 'excluded' } },

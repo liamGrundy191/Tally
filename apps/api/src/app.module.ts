@@ -8,6 +8,7 @@ import { createPrisma } from './db.ts';
 import { HealthController } from './health.controller.ts';
 import { flushReports } from './observability.ts';
 import { PrismaClient } from './generated/prisma/client.ts';
+import { BoxesController } from './lists/boxes.controller.ts';
 import { ListsController } from './lists/lists.controller.ts';
 import { MonthsController } from './months/months.controller.ts';
 import { FlagsController } from './months/flags.controller.ts';
@@ -36,6 +37,7 @@ import { UsersService } from './users/users.service.ts';
     UploadsController,
     MonthsController,
     ListsController,
+    BoxesController,
     FlagsController,
     TicketsController,
     ProgressController,
