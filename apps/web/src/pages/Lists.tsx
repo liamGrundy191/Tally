@@ -52,9 +52,9 @@ export function Lists({ bare = false }: { bare?: boolean }) {
         other spellings after an equals sign: the Hebrew spelling, then =, then the English (
         <code dir="ltr">עינב = Einav</code>). Or paste two columns from Excel. A workplace with
         several names, even very different ones, goes on one line with = between each name (
-        <code dir="ltr">משק ברזלי = Golan Farm = Hadar Packing</code>). Start the line with the
-        Hebrew name you want on the Excel sheet. Lines starting with # are skipped. Up to{' '}
-        {MAX_LIST_ENTRIES} entries of {MAX_LIST_LINE} characters.
+        <code dir="ltr">משק ברזלי = Golan Farm = Hadar Packing</code>). The first Hebrew name on a
+        line is the workplace&apos;s name in the Excel and in Tally, whatever a ticket says. Lines
+        starting with # are skipped. Up to {MAX_LIST_ENTRIES} entries of {MAX_LIST_LINE} characters.
       </Typography>
       {LIST_KINDS.map((kind) => (
         <ListEditor key={kind} kind={kind} />

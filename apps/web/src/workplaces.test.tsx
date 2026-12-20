@@ -31,8 +31,22 @@ const ticket = (id: string) => ({
 const QUESTION = {
   flagId: 'f1',
   groups: [
-    { id: 'g1', name: 'שופרסל', spellings: ['שופרסל'], tickets: 2, ticketId: 't1' },
-    { id: 'g2', name: 'שופר סל', spellings: ['שופר סל', 'שופר-סל'], tickets: 1, ticketId: 't3' },
+    {
+      id: 'g1',
+      name: 'שופרסל',
+      keeps: 'שופרסל',
+      spellings: ['שופרסל'],
+      tickets: 2,
+      ticketId: 't1',
+    },
+    {
+      id: 'g2',
+      name: 'שופר סל',
+      keeps: 'שופר סל',
+      spellings: ['שופר סל', 'שופר-סל'],
+      tickets: 1,
+      ticketId: 't3',
+    },
   ],
 };
 const MONTH = {
@@ -161,6 +175,43 @@ describe('the Workplaces page', () => {
     expect(dialog).toContain('שופר סל and שופרסל become one workplace named שופרסל.');
   });
 
+  it('offers one "same place" when either answer ends in the list name, and sends it', async () => {
+    const side = (g: (typeof QUESTION.groups)[number]) => ({ ...g, keeps: 'שופרסל' });
+    replies['GET /api/months/m-nov'] = {
+      status: 200,
+      body: { ...MONTH, questions: [{ ...QUESTION, groups: QUESTION.groups.map(side) }] },
+    };
+    replies['POST /api/flags/f1/resolve'] = { status: 204 };
+    await open('/workplaces');
+    expect(text()).toContain('Is שופרסל the same place as שופר סל?');
+    expect(button('Same place, named שופרסל')).toBeDefined();
+    expect(button('Same place, keep the name שופרסל')).toBeUndefined();
+    expect(button('Same place, keep the name שופר סל')).toBeUndefined();
+    expect(button('Different place')).toBeDefined();
+    await click('Same place, named שופרסל');
+    const dialog = document.querySelector('[role="dialog"]')!.textContent;
+    expect(dialog).toContain('become one workplace named שופרסל.');
+    await act(async () => dialogButton('Same place')!.click());
+    await settle();
+    expect(answers().map((c) => c.body)).toEqual([{ decision: 'same_place', keepGroupId: 'g1' }]);
+  });
+
+  it('says the list names both places alike when their names are equal', async () => {
+    const side = (g: (typeof QUESTION.groups)[number]) => ({ ...g, name: 'קנטה', keeps: 'קנטה' });
+    replies['GET /api/months/m-nov'] = {
+      status: 200,
+      body: { ...MONTH, questions: [{ ...QUESTION, groups: QUESTION.groups.map(side) }] },
+    };
+    await open('/workplaces');
+    expect(text()).toContain('The workplace list names two places קנטה. Are they the same place?');
+    expect(text()).not.toContain('Is קנטה the same place as קנטה?');
+    expect(text()).toContain('Place 1: 2 tickets');
+    expect(text()).toContain('Place 2: 1 ticket');
+    await click('Same place, named קנטה');
+    const dialog = document.querySelector('[role="dialog"]')!.textContent;
+    expect(dialog).toContain('The two places become one workplace named קנטה.');
+  });
+
   it('offers Reload after a refused answer, which asks for the month again', async () => {
     replies['POST /api/flags/f1/resolve'] = {
       status: 409,
@@ -254,6 +305,13 @@ describe('the Spelling lists page', () => {
     expect(area('Workplace list').getAttribute('dir')).toBe('auto');
     expect(text()).toContain('2 entries');
     for (const b of replaceButtons()) expect(b.disabled).toBe(true);
+  });
+
+  it('says the first Hebrew name on a line names the workplace everywhere', async () => {
+    await open('/lists');
+    expect(text()).toContain(
+      "The first Hebrew name on a line is the workplace's name in the Excel and in Tally, whatever a ticket says.",
+    );
   });
 
   it('shows the problem with a pasted list and sends nothing', async () => {

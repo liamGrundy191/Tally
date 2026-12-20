@@ -65,6 +65,8 @@ export interface MonthDetail extends MonthSummary {
     groups: {
       id: string;
       name: string;
+      /** The name the place shows if this side is kept (the workplace list's name can win, D78). */
+      keeps: string;
       spellings: string[];
       tickets: number;
       ticketId: string | null;

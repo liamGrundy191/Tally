@@ -398,3 +398,10 @@ Until now, results were judged by eye on four tickets. Liam was wary of this ste
 - **The problem:** a page with a Tally slip and a sticky note was half read by the software and half typed by a person. Hours on a faint note could be missed, and nobody could tell from the screen which part was which.
 - **Choosing the rule with the user's mental load in mind.** Several options were weighed with the owner: one ticket per page for everything, a cropping tool, and keeping Tally slips together but other tickets alone. The deciding question was which rule an office worker remembers without thinking. Tally slips stay four to a page, because that is where the scanning time is saved; anything mixed is refused by page number, so the error is loud and costs only a rescan.
 - **Not changing what is not yet understood.** Making the detection more sensitive was tempting but untested on real pages, so it stays as it is, and the software quietly records how much stray ink each page shows. The threshold will be set from real numbers after the first months, not from a guess.
+
+### 47. One name per place, the agency's name
+
+- **The problem:** the Excel's sheets were named however the first shift leader wrote the place, often in English, while the agency works in Hebrew.
+- **Use the list the agency already keeps.** The workplace list already held every place's Hebrew and English spellings; the fix was to name each place by it whenever a file is made, instead of storing a new name. A corrected list then fixes the current month on the next download, with no migration and nothing to undo.
+- **Never guess, still.** A place not on the list keeps its written name, and a misspelling is not matched by similarity. When a list change gives two places one name, a person is asked whether they are one place, as before.
+- **Critique before code.** A critic read the plan before any code and found that the common case, a spelling added to the list mid-month, would have produced two sheets of the same name and lost morning hours to an empty place. The plan was changed before building.

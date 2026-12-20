@@ -14,7 +14,7 @@ import {
   PrismaClient,
   TicketStatus,
 } from '../generated/prisma/client.ts';
-import { finalGroups, listPlace, lockMonth, rowKey } from './organiser.ts';
+import { finalGroups, listPlace, lockMonth, mergeOnList, placeNamer, rowKey } from './organiser.ts';
 
 /**
  * Step 6c: the month a settled ticket date belongs to, created if this is its first ticket. Safe
@@ -83,7 +83,8 @@ export class MonthsService {
   async morning(monthId: string, db: PrismaClient | Prisma.TransactionClient = this.prisma) {
     const groups = await db.workplaceGroup.findMany({ where: { monthId } });
     const top = finalGroups(groups);
-    const nameOf = new Map(groups.map((g) => [g.id, g.displayName]));
+    const named = await placeNamer(db);
+    const nameOf = new Map(groups.map((g) => [g.id, named(g.displayName)]));
     const entries = await db.morningHours.findMany({
       where: { monthId },
       orderBy: { createdAt: 'asc' },
@@ -109,7 +110,20 @@ export class MonthsService {
       const name = (await listPlace(tx, place))!;
       const normalisedName = normaliseName(name);
       if (normalisedName === '') throw new BadRequestException('Choose the workplace.');
+      // A place first named another way ("Zoot") shows by its list name now (D78): the hours join it.
+      const named = await placeNamer(tx);
+      const shown = (
+        await tx.workplaceGroup.findMany({ where: { monthId, mergedIntoId: null } })
+      ).filter((g) => normaliseName(named(g.displayName)) === normalisedName);
+      // Two places shown with one name (called different, or not yet asked): Tally does not pick.
+      if (shown.length > 1) {
+        throw new BadRequestException(
+          `Two workplaces this month are both named ${name}, so Tally cannot tell which one these ` +
+            'hours are for. Answer the workplace question first, or add them to the Excel by hand.',
+        );
+      }
       let group =
+        shown[0] ??
         (await tx.workplaceGroup.findFirst({ where: { monthId, normalisedName } })) ??
         (await tx.workplaceGroup.create({ data: { monthId, normalisedName, displayName: name } }));
       while (group.mergedIntoId) {
@@ -195,12 +209,13 @@ export class MonthsService {
    * as `keepGroupId`; its name, spellings and tickets are those of the place it ended in.
    */
   private async questions(monthId: string, workplaces: Awaited<ReturnType<typeof this.rows>>) {
-    const top = finalGroups(
-      await this.prisma.workplaceGroup.findMany({
-        where: { monthId },
-        select: { id: true, mergedIntoId: true },
-      }),
-    );
+    const all = await this.prisma.workplaceGroup.findMany({
+      where: { monthId },
+      select: { id: true, mergedIntoId: true, displayName: true },
+    });
+    const top = finalGroups(all);
+    const stored = new Map(all.map((g) => [g.id, g.displayName]));
+    const list = await this.prisma.listEntry.findMany({ where: { kind: 'workplace' } });
     const flags = await this.prisma.flag.findMany({
       where: { code: 'WORKPLACE_SIMILAR', resolvedAt: null, ticket: { monthId } },
       select: { id: true, detail: true },
@@ -219,11 +234,14 @@ export class MonthsService {
       if (sides.some((s) => !s.place)) continue;
       cards.set(key, {
         flagId: f.id,
-        groups: sides.map(({ id, place }) => {
+        groups: sides.map(({ id, place }, i) => {
           const tickets = [...place!.rows.flatMap((r) => r.tickets), ...place!.unnamed];
+          const other = sides[1 - i]!.place!;
           return {
             id,
             name: place!.name,
+            // The name the place shows if this side is kept: the list's name can win (D78).
+            keeps: mergeOnList(stored.get(place!.groupId)!, stored.get(other.groupId)!, list).name,
             spellings: place!.spellings,
             tickets: tickets.length,
             ticketId: tickets[0]?.id ?? null,
@@ -241,7 +259,8 @@ export class MonthsService {
   async rows(monthId: string, db: PrismaClient | Prisma.TransactionClient = this.prisma) {
     const groups = await db.workplaceGroup.findMany({
       where: { monthId, mergedIntoId: null },
-      orderBy: { displayName: 'asc' },
+      // Fixed order for places shown with one name, so the Excel and the ZIP number them alike.
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       include: {
         tickets: {
           where: { status: { not: 'excluded' } },
@@ -261,7 +280,9 @@ export class MonthsService {
         },
       },
     });
-    return groups.map((g) => {
+    // Every place by its workplace-list name (D78), in the Excel, the PDFs and on the page alike.
+    const named = await placeNamer(db);
+    const places = groups.map((g) => {
       const rows = new Map<string, { name: string; tickets: typeof g.tickets }>();
       for (const t of g.tickets.filter((t) => t.workerName)) {
         const key = rowKey(t.workerName!);
@@ -271,13 +292,14 @@ export class MonthsService {
       }
       return {
         groupId: g.id,
-        name: g.displayName,
+        name: named(g.displayName),
         // How the place was written on its tickets, to help decide a "same place" question.
         spellings: [...new Set(g.tickets.map((t) => t.workplaceRaw!))],
         rows: [...rows.values()].sort((a, b) => a.name.localeCompare(b.name)),
         unnamed: g.tickets.filter((t) => !t.workerName),
       };
     });
+    return places.sort((a, b) => a.name.localeCompare(b.name)); // stable: ties keep their age order
   }
 
   /** Each month with its tickets counted by status (section 9: "640 tickets, 12 need review"). */

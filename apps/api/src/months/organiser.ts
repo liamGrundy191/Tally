@@ -5,6 +5,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -53,14 +54,74 @@ export const rowKey = (name: string) => name.toLowerCase().replace(/\s+/g, ' ').
  * one is (D36, D53), so it joins that place. A spelling two places share stays as typed.
  */
 export async function listPlace(tx: Tx, written: string | null) {
-  if (written === null) return null;
-  const key = normaliseName(written);
-  const places = new Set(
-    (await tx.listEntry.findMany({ where: { kind: 'workplace' } }))
-      .filter((e) => [e.name, ...e.spellings].some((s) => normaliseName(s) === key))
-      .map((e) => e.name),
+  return written === null ? null : (await placeNamer(tx))(written);
+}
+
+/**
+ * Names a place by its workplace-list name (D36, D78): any list spelling, compared as grouping
+ * compares names, stands for the entry's name (its first Hebrew spelling). A spelling two places
+ * share, or one not on the list, stays as written.
+ */
+export async function placeNamer(db: Pick<Tx, 'listEntry'>) {
+  return namerOf(await db.listEntry.findMany({ where: { kind: 'workplace' } }));
+}
+
+type Entry = { id: string; name: string; spellings: string[] };
+
+/** The one list entry holding a spelling, or none (not on the list, or on two lines). */
+function entryOf(entries: Entry[]) {
+  const byKey = new Map<string, Entry[]>();
+  for (const e of entries) {
+    for (const key of new Set([e.name, ...e.spellings].map(normaliseName))) {
+      byKey.set(key, [...(byKey.get(key) ?? []), e]);
+    }
+  }
+  return (written: string) => {
+    const found = byKey.get(normaliseName(written));
+    return found?.length === 1 ? found[0] : undefined;
+  };
+}
+
+/** placeNamer for a list already read. */
+export function namerOf(entries: Entry[]) {
+  const entry = entryOf(entries);
+  return (written: string) => entry(written)?.name ?? written;
+}
+
+/**
+ * "Same place, keep <keep>" on the workplace list (Liam, 1A; D50), and the name the place then
+ * shows (D78). The entry holding either name gets the missing one; a name already on the list (for
+ * any place) is left alone: one spelling, one place. With neither on the list, a new entry is named
+ * by the Hebrew spelling (D36), as parseList names it, so editing the list keeps it. A spelling
+ * on two lines counts as on none, as placeNamer counts it. `name` is placeNamer's answer for the
+ * merged place on the list as it will be, so the buttons promise what the place really shows.
+ */
+export function mergeOnList(keep: string, other: string, entries: Entry[]) {
+  const holding = entryOf(entries);
+  const listed = (s: string) =>
+    entries.some((e) =>
+      [e.name, ...e.spellings].some((x) => normaliseName(x) === normaliseName(s)),
+    );
+  const [keepEntry, otherEntry] = [holding(keep), holding(other)];
+  let plan: {
+    add?: { id: string; spelling: string };
+    create?: { name: string; spellings: string[] };
+  };
+  // Both already on the list, or one on two lines: the list is left as it is.
+  if (listed(keep) && listed(other)) plan = {};
+  else if (keepEntry) plan = { add: { id: keepEntry.id, spelling: other } };
+  else if (otherEntry) plan = { add: { id: otherEntry.id, spelling: keep } };
+  else if (listed(keep) || listed(other)) plan = {};
+  else {
+    const [name, spelling] =
+      HEBREW.test(keep) || !HEBREW.test(other) ? [keep, other] : [other, keep];
+    plan = { create: { name, spellings: [spelling] } };
+  }
+  const after = entries.map((e) =>
+    e.id === plan.add?.id ? { ...e, spellings: [...e.spellings, plan.add.spelling] } : e,
   );
-  return places.size === 1 ? [...places][0]! : written;
+  if (plan.create) after.push({ id: '', ...plan.create });
+  return { ...plan, name: namerOf(after)(keep) }; // the merged place keeps `keep`'s stored name
 }
 
 /** The group a group was merged into, following merges to the end. */
@@ -84,6 +145,7 @@ export function finalGroups(groups: { id: string; mergedIntoId: string | null }[
 
 @Injectable()
 export class Organiser {
+  private readonly log = new Logger(Organiser.name);
   constructor(private readonly prisma: PrismaClient) {}
 
   async organise(monthId: string) {
@@ -97,6 +159,22 @@ export class Organiser {
       // A saved ticket waits here until its questions are asked; or a question went away with a save.
       await this.backToVerified(tx, monthId);
     }, LONG);
+  }
+
+  /**
+   * After the workplace list changed (a list save, or a "same place" adding a spelling): every open
+   * month is asked about places it now gives one name (D78). A month busy for longer than the
+   * lock wait is left for its next organise; the download refuses meanwhile (readyPlaces).
+   */
+  async organiseOpen() {
+    const open = await this.prisma.month.findMany({ where: { status: 'open' } });
+    for (const m of open) {
+      try {
+        await this.organise(m.id);
+      } catch (e) {
+        this.log.warn(`Organising month ${m.id} after a list change failed: ${String(e)}`);
+      }
+    }
   }
 
   /** Each ticket joins the group of its normalised workplace name, following merges. */
@@ -130,14 +208,20 @@ export class Organiser {
   private async askSamePlace(tx: Tx, monthId: string) {
     const all = await tx.workplaceGroup.findMany({
       where: { monthId },
-      include: { _count: { select: { tickets: { where: { status: { not: 'excluded' } } } } } },
+      include: {
+        _count: {
+          select: { tickets: { where: { status: { not: 'excluded' } } }, morningHours: true },
+        },
+      },
     });
     const top = finalGroups(all);
     const unmerged = all.filter((g) => g.mergedIntoId === null);
     const groups = unmerged.filter((g) => g._count.tickets > 0);
+    // A place holding only morning hours is a totals row too: it can share a name (D78).
+    const rowed = unmerged.filter((g) => g._count.tickets > 0 || g._count.morningHours > 0);
     // A place whose tickets were all corrected, removed or read again is no longer asked about,
     // nor are two places a person already made one (a question stored before T2.4's fix).
-    const empty = new Set(unmerged.filter((g) => g._count.tickets === 0).map((g) => g.id));
+    const empty = new Set(unmerged.filter((g) => !rowed.includes(g)).map((g) => g.id));
     const stale = (
       await tx.flag.findMany({
         where: { code: 'WORKPLACE_SIMILAR', resolvedAt: null, ticket: { monthId } },
@@ -147,7 +231,22 @@ export class Organiser {
       return ids.some((id) => empty.has(id)) || top(ids[0]!) === top(ids[1]!);
     });
     await tx.flag.deleteMany({ where: { id: { in: stale.map((f) => f.id) } } });
-    for (const [a, b] of findSimilarWorkplaces(groups)) {
+    // Two places the workplace list now gives one name (a spelling added mid-month) would make
+    // two sheets of one name: a person answers whether they are one place (D78).
+    const named = await placeNamer(tx);
+    const shown = (g: (typeof groups)[number]) => normaliseName(named(g.displayName));
+    const sameName = rowed.flatMap((g, i) =>
+      rowed
+        .slice(i + 1)
+        .filter((h) => shown(h) === shown(g))
+        .map((h) => [g.id, h.id] as [string, string]),
+    );
+    const similar = findSimilarWorkplaces(groups);
+    const pairs = new Set(similar.map((p) => pairKey(...p).join()));
+    for (const [a, b] of [
+      ...similar,
+      ...sameName.filter((p) => !pairs.has(pairKey(...p).join())),
+    ]) {
       const groups2 = pairKey(a, b);
       const answered = await tx.flag.findFirst({
         where: {
@@ -158,7 +257,7 @@ export class Organiser {
       });
       if (answered) continue;
       const names = Object.fromEntries(
-        groups.filter((g) => g.id === a || g.id === b).map((g) => [g.id, g.displayName]),
+        rowed.filter((g) => g.id === a || g.id === b).map((g) => [g.id, g.displayName]),
       );
       const tickets = await tx.ticket.findMany({
         where: { workplaceGroupId: { in: groups2 }, status: { not: 'excluded' } },
@@ -233,7 +332,7 @@ export class Organiser {
 
   /** Answers a WORKPLACE_SIMILAR or POSSIBLE_DUPLICATE question (5.2, 5.3). */
   async resolve(userId: string, flagId: string, decision: Decision, keepGroupId?: string) {
-    await this.prisma.$transaction(async (tx) => {
+    const listChanged = await this.prisma.$transaction(async (tx) => {
       const found = await tx.flag.findUnique({ where: { id: flagId }, include: { ticket: true } });
       if (!found) throw new NotFoundException('There is no such question.');
       if (!found.ticket.monthId) throw new ConflictException('This ticket is in no month yet.');
@@ -353,7 +452,10 @@ export class Organiser {
       await this.askSamePlace(tx, month.id);
       await this.askDuplicates(tx, month.id);
       await this.backToVerified(tx, month.id);
+      return merged?.listChanged;
     }, LONG);
+    // The spelling added can give two places of another open month one name (D78).
+    if (listChanged) await this.organiseOpen();
   }
 
   /** "Same place": one group, with the other spelling added to the workplace list (Liam, 1A). */
@@ -373,33 +475,19 @@ export class Organiser {
       where: { workplaceGroupId: other.id },
       data: { workplaceGroupId: keep.id },
     });
-    // The entry holding either name gets the missing one. A name already on the list (for any
-    // place) is left alone: one spelling, one place.
-    const holding = (name: string) =>
-      tx.listEntry.findFirst({
-        where: { kind: 'workplace', OR: [{ name }, { spellings: { has: name } }] },
-      });
-    const [keepEntry, otherEntry] = [
-      await holding(keep.displayName),
-      await holding(other.displayName),
-    ];
-    if (keepEntry && otherEntry) return { keep, other };
-    const entry = keepEntry ?? otherEntry;
-    if (entry) {
-      const missing = keepEntry ? other.displayName : keep.displayName;
+    const plan = mergeOnList(
+      keep.displayName,
+      other.displayName,
+      await tx.listEntry.findMany({ where: { kind: 'workplace' } }),
+    );
+    if (plan.add) {
       await tx.listEntry.update({
-        where: { id: entry.id },
-        data: { spellings: { push: missing } },
+        where: { id: plan.add.id },
+        data: { spellings: { push: plan.add.spelling } },
       });
-    } else {
-      // Named by the Hebrew spelling (D36), as parseList names it, so editing the list keeps it.
-      const [name, spelling] =
-        HEBREW.test(keep.displayName) || !HEBREW.test(other.displayName)
-          ? [keep.displayName, other.displayName]
-          : [other.displayName, keep.displayName];
-      await tx.listEntry.create({ data: { kind: 'workplace', name, spellings: [spelling] } });
     }
-    return { keep, other };
+    if (plan.create) await tx.listEntry.create({ data: { kind: 'workplace', ...plan.create } });
+    return { keep, other, listChanged: !!(plan.add ?? plan.create) };
   }
 
   /** Tickets that were verified before a question, and whose questions are all answered. */
