@@ -479,9 +479,10 @@ describe('the ticket boxes on the Settings page (D79)', () => {
     await settle();
     expect(text()).toContain(message);
 
-    replies['GET /api/boxes'] = { status: 200, body: [BOXES[1]] };
     await act(async () => buttons('Delete')[0]!.click());
     await settle();
+    // The list after the deletion: set only now, so a refetch before the click cannot reorder it.
+    replies['GET /api/boxes'] = { status: 200, body: [BOXES[1]] };
     await act(async () => dialogButton('Delete')!.click());
     await settle();
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
