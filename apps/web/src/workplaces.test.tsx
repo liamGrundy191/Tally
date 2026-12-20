@@ -481,9 +481,15 @@ describe('the ticket boxes on the Settings page (D79)', () => {
 
     await act(async () => buttons('Delete')[0]!.click());
     await settle();
-    // The list after the deletion: set only now, so a refetch before the click cannot reorder it.
     replies['GET /api/boxes'] = { status: 200, body: [BOXES[1]] };
-    await act(async () => dialogButton('Delete')!.click());
+    // The 57 rate dialog may still be fading out, so pick the Morning one by its title.
+    const morning = [...document.querySelectorAll('[role="dialog"]')].find((d) =>
+      d.textContent?.includes('Delete the Morning box?'),
+    );
+    const confirm = [...morning!.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Delete',
+    );
+    await act(async () => confirm!.click());
     await settle();
     expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
       '/api/boxes/b-57',
