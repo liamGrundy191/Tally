@@ -828,3 +828,10 @@ Liam learned that morning hours have paper tickets too (Tally's or the workplace
 - **Box lists hold workers' names**, so they are deleted with the other lists when the last month closes (5.4, D42); the boxes themselves stay.
 - **The Settings page** replaces the Workplaces and Spelling lists pages: the spelling lists and the ticket boxes. A month's "same place?" questions and its workplace table moved to that month's page (Liam: they are about the month). Old links lead to Settings and to the months.
 - **The update** moves the 57 list and ticks into the 57 box in one transaction, and stops rather than delete any typed morning hours it finds (none were expected).
+
+## D80 · Reading model: Claude Opus 5.6, not tested first (Liam)
+
+- **Change:** `EXTRACTOR_MODEL` now defaults to `claude-opus-5-6` (was `claude-opus-5-5`, D20). Effort, prompts, batch mode and the price per token are unchanged.
+- **Not graded first.** A 45-ticket run against the Phase 0 truth file was ready (about $4) and Liam skipped it: he sees the risk as small and will judge it with the agency employee. Gate G0 (D38) was passed with 5.5, not 5.6, and the measured cost per ticket is 5.5's.
+- **Going back:** set `EXTRACTOR_MODEL=claude-opus-5-5` (on the home laptop, in `home\tally.env`, then Update Tally).
+- **A new way to fail:** 5.6 can stop with `schema_enforcement_failed`. Such an answer is thrown away and the ticket counts as a failed reading, even if part of it looks usable.

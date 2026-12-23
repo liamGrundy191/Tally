@@ -32,7 +32,7 @@ if (!path) {
   console.error('Usage: pnpm extract <scan: .pdf, .jpg or .png>');
   process.exit(1);
 }
-const model = process.env.EXTRACTOR_MODEL || 'claude-opus-5-5';
+const model = process.env.EXTRACTOR_MODEL || 'claude-opus-5-6';
 const outRoot = join('scan-output', basename(path, extname(path)));
 const knownWorkplaces = loadWorkplaces('workplaces.txt').list;
 const knownNames = loadList('names.txt');

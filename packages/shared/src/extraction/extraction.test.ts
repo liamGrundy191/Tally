@@ -363,6 +363,11 @@ describe('AnthropicExtractor (with a stand-in client, no network)', () => {
   it.each([
     ['a refusal', { stop_reason: 'refusal' as const, parsed_output: null }, 'refusal'],
     ['a cut-off answer', { stop_reason: 'max_tokens' as const, parsed_output: null }, 'truncated'],
+    [
+      'an answer the model could not fit to the format',
+      { stop_reason: 'schema_enforcement_failed' as never, parsed_output: good },
+      'invalid_output',
+    ],
     ['an answer that does not parse', { parsed_output: null }, 'invalid_output'],
     ['an answer missing a field', { parsed_output: { voided: false } }, 'invalid_output'],
   ])('treats %s as a failed attempt', async (_case, response, reason) => {

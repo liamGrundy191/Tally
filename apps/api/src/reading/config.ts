@@ -38,7 +38,7 @@ export class ReadingConfig {
     });
     const extractor = (speed: ReadSpeed): TicketExtractor => {
       if (env.EXTRACTOR === 'anthropic') {
-        const model = env.EXTRACTOR_MODEL || 'claude-opus-5-5';
+        const model = env.EXTRACTOR_MODEL || 'claude-opus-5-6';
         const effort = (env.EXTRACTOR_EFFORT || undefined) as Effort | undefined;
         // Retries are ours (withRetries), so the SDK's own are turned off.
         const client = new Anthropic({ maxRetries: 0 });

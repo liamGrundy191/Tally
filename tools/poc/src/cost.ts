@@ -1,6 +1,7 @@
 // shortcut: prices hard-coded for estimates only; update from anthropic.com/pricing.
 export const PRICE_PER_MILLION: Record<string, [input: number, output: number]> = {
   'claude-opus-5-5': [4, 20],
+  'claude-opus-5-6': [4, 20],
   'claude-sonnet-5-5': [2, 10],
   'claude-haiku-5-5': [0.1, 0.5],
 };
@@ -8,8 +9,12 @@ export const PRICE_PER_MILLION: Record<string, [input: number, output: number]> 
 /** Measured on Liam's test tickets with all three reads (PROGRESSION section 10). */
 const MEASURED = { model: 'claude-opus-5-5', usdPerTicket: 0.15 } as const;
 
-/** A cache read's share of the input price (D65): 5% on Opus and Sonnet 5.5, 10% on others. */
-const CACHE_READ: Record<string, number> = { 'claude-opus-5-5': 0.05, 'claude-sonnet-5-5': 0.05 };
+/** A cache read's share of the input price (D65): 5% on Opus 5.5, 5.6 and Sonnet 5.5, 10% on others. */
+const CACHE_READ: Record<string, number> = {
+  'claude-opus-5-5': 0.05,
+  'claude-opus-5-6': 0.05,
+  'claude-sonnet-5-5': 0.05,
+};
 // shortcut: every cache write is priced as the 1-hour one (2x) that batches use; the 5-minute
 // write of immediate mode is 1.25x, so immediate runs are over-estimated a little.
 const CACHE_WRITE = 2;
