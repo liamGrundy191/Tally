@@ -242,7 +242,7 @@ async function main() {
     );
 
   const fake = process.env.EXTRACTOR === 'fake';
-  const model = process.env.EXTRACTOR_MODEL || 'claude-opus-5-5';
+  const model = process.env.EXTRACTOR_MODEL || 'claude-opus-5-6';
   const effort = (process.env.EXTRACTOR_EFFORT || DEFAULT_EFFORT) as Effort;
   if (!EFFORTS.includes(effort)) {
     console.error(`EXTRACTOR_EFFORT must be one of ${EFFORTS.join(', ')}; got "${effort}".`);

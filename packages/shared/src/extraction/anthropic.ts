@@ -68,6 +68,11 @@ export function toSuccess(
   if (response.stop_reason === 'max_tokens') {
     throw new ExtractionError('truncated', 'The answer was cut off.', usage);
   }
+  // 5.6 can give up on the format and still hand back part of an answer (D80): never use it.
+  // A string check: the SDK's type does not list this stop reason yet.
+  if (String(response.stop_reason) === 'schema_enforcement_failed') {
+    throw new ExtractionError('invalid_output', 'The answer did not fit the format.', usage);
+  }
   if (answer === null || answer === undefined) {
     throw new ExtractionError(
       'invalid_output',

@@ -412,3 +412,8 @@ Until now, results were judged by eye on four tickets. Liam was wary of this ste
 - **Generalise once the second case appears.** Instead of a second hard-coded tick, the agency now defines its own ticket boxes on a Settings page, each with a name, an Excel column and a list. The existing 57 tick became the first box, migrated with its data in one transaction, and the special-case code was removed.
 - **Keep the person in charge.** A box's list only brings a ticket to a person with the box pre-ticked; a list change never rewrites a saved decision, and the month page points out where the two disagree.
 - **Review before and after.** A critic of the plan caught that box lists hold worker names and must be deleted with the other lists when the last month closes, a privacy rule the first plan missed, and that the update could fail half way on the laptop without a careful order of steps.
+
+### 49. Upgrading the reading model without a test run
+
+- **The decision:** the reading model moved from Claude Opus 5.5 to 5.6, at the same price per token. A graded run on the 45 test tickets was prepared, and the owner chose to skip it and judge the new model in use.
+- **Why the risk was accepted:** every value still passes the same checks, a ticket waits for a person's click by default, and going back is one setting. The accuracy gate was passed with 5.5, so it says nothing about 5.6.
