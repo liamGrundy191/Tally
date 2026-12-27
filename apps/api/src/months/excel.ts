@@ -8,10 +8,10 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { hasHebrew, normaliseName } from '@tally/shared';
+import { hasHebrew, normaliseName, rowKey } from '@tally/shared';
 import ExcelJS from 'exceljs';
 import { type Prisma, PrismaClient } from '../generated/prisma/client.ts';
-import { finalGroups, placeNamer, rowKey } from './organiser.ts';
+import { finalGroups, placeNamer } from './organiser.ts';
 import { boxOrder } from '../lists/boxes.controller.ts';
 import { MonthsService } from './months.service.ts';
 

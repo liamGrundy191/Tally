@@ -383,10 +383,6 @@ export function checkTicketValues(
 }
 
 /**
- * Step 6 for a scanned ticket: reconcile both passes, then run the rule checks. A field already
- * flagged as unreadable or disputed is not flagged again as empty.
- */
-/**
  * RISKY DECISION (D30): the one place a guess can become a value. An unclear total is accepted
  * when start and end were both read with certainty, nothing else is wrong with the total, and
  * both passes offer the same total that end minus start gives. Returns that total, or null.
@@ -413,6 +409,10 @@ function totalConfirmedByMath(
   return offers.every((o) => !isBlank(o) && parseDuration(o!) === expected) ? offers[0]! : null;
 }
 
+/**
+ * Step 6 for a scanned ticket: reconcile both passes, then run the rule checks. A field already
+ * flagged as unreadable or disputed is not flagged again as empty.
+ */
 export function checkExtraction(
   a: ExtractionResult,
   b: ExtractionResult,

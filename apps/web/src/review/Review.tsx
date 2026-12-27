@@ -1,23 +1,10 @@
 // The review screen (plan 9): the queue of tickets that need a person, one ticket at a time, and
 // the duplicate question. The queue is the server's list, oldest first; tickets skipped are
 // remembered in the browser until the screen is left.
-import {
-  Alert,
-  Box,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogContentText,
-  DialogTitle,
-  MenuItem,
-  Stack,
-  TextField,
-  Typography,
-} from '@mui/material';
+import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
 import { FLAG_CODES, type FieldKey, boxesFor, formatMinutes } from '@tally/shared';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   Link,
   Navigate,
@@ -39,7 +26,7 @@ import {
   type TicketBox,
   type ListEntry,
 } from '../api.ts';
-import { ErrorMessage } from '../pages/simple.tsx';
+import { ConfirmDialog, ErrorMessage, plural } from '../pages/simple.tsx';
 import { FLAG_LABELS, dayOf, reason } from './flags.tsx';
 import { ImageViewer } from './ImageViewer.tsx';
 import { type FreeFormBody, FreeFormForm } from './FreeFormForm.tsx';
@@ -91,8 +78,6 @@ export async function nextTicket(queue: Pick<Queue, 'list' | 'skipped'>) {
   }
   return null;
 }
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** The queue around every ticket: how many are left, and "Only tickets with". */
 export function ReviewLayout() {
@@ -244,41 +229,6 @@ export function ReviewNext() {
         {queue.base === '/review' ? 'Back to the months' : 'Back to the month'}
       </Button>
     </Stack>
-  );
-}
-
-/** A yes/no question; Cancel has the focus, so Enter alone never confirms it. */
-export function ConfirmDialog(props: {
-  open: boolean;
-  title: string;
-  text: ReactNode;
-  confirm: string;
-  busy?: boolean;
-  onConfirm: () => void;
-  onClose: () => void;
-}) {
-  const cancel = useRef<HTMLButtonElement>(null);
-  // After the dialog's own focus handling, which StrictMode runs twice and can move elsewhere.
-  useEffect(() => {
-    if (!props.open) return;
-    const id = setTimeout(() => cancel.current?.focus());
-    return () => clearTimeout(id);
-  }, [props.open]);
-  return (
-    <Dialog open={props.open} onClose={props.onClose} aria-labelledby="confirm-title">
-      <DialogTitle id="confirm-title">{props.title}</DialogTitle>
-      <DialogContent>
-        <DialogContentText>{props.text}</DialogContentText>
-      </DialogContent>
-      <DialogActions>
-        <Button ref={cancel} autoFocus onClick={props.onClose}>
-          Cancel
-        </Button>
-        <Button color="error" onClick={props.onConfirm} disabled={props.busy}>
-          {props.confirm}
-        </Button>
-      </DialogActions>
-    </Dialog>
   );
 }
 

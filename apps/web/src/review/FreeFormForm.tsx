@@ -3,19 +3,15 @@
 // its own, so it joins its own month and is checked like any ticket.
 import {
   Alert,
-  Autocomplete,
   Box,
   Button,
   Checkbox,
   FormControlLabel,
-  Menu,
-  MenuItem,
   Stack,
   TextField,
   Typography,
 } from '@mui/material';
 import {
-  ACCEPTABLE_FLAGS,
   type FlagCode,
   SHIFT_HOURS_PROBLEM,
   formatMinutes,
@@ -26,6 +22,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Shift, TicketBox, TicketDetail, TicketFlag } from '../api.ts';
 import { BoxChoice, boxPick } from './BoxChoice.tsx';
 import { dayOf, reason } from './flags.tsx';
+import { MoreMenu, NameBox, isAcceptable } from './formParts.tsx';
 
 export interface FreeFormBody {
   workerName: string;
@@ -85,7 +82,6 @@ export function FreeFormForm(props: {
   const [errors, setErrors] = useState<Record<string, string>>({});
   /** The person's own click on a box; undefined until they click one (D66, D79). */
   const [boxChoice, setBoxChoice] = useState<string | null | undefined>(undefined);
-  const [more, setMore] = useState<HTMLElement | null>(null);
   const saving = useRef(false);
 
   // A new scan or a new save starts the form again from what is saved.
@@ -152,9 +148,7 @@ export function FreeFormForm(props: {
           accept: changed(l)
             ? []
             : l
-                .saved!.flags.filter((f) =>
-                  (ACCEPTABLE_FLAGS as readonly string[]).includes(f.code),
-                )
+                .saved!.flags.filter(isAcceptable)
                 .filter((f) => l.accept[f.id])
                 .map((f) => f.code),
         })),
@@ -216,12 +210,11 @@ export function FreeFormForm(props: {
           </Button>
         </Box>
         {warnings.map((f) => {
-          const acceptable = (ACCEPTABLE_FLAGS as readonly string[]).includes(f.code);
           const locked = changed(l);
           return (
             <Alert key={f.id} severity="warning" sx={{ mt: 1 }}>
               {reason(asFlag(f), ticket)}.
-              {acceptable && (
+              {isAcceptable(f) && (
                 <FormControlLabel
                   sx={{ display: 'flex' }}
                   label={
@@ -260,26 +253,13 @@ export function FreeFormForm(props: {
           Another ticket: type it in from the scan. One worker at one workplace; add a line for each
           shift on it.
         </Typography>
-        <Autocomplete
+        <NameBox
           id="ff-workerName"
-          freeSolo
-          options={props.names}
-          groupBy={(o) => o.group}
-          getOptionLabel={(o) => (typeof o === 'string' ? o : o.name)}
-          inputValue={workerName}
-          onInputChange={(_, v) => setWorkerName(v)}
-          renderInput={(params) => (
-            <TextField
-              {...params}
-              label="Name in English (for the Excel)"
-              error={Boolean(errors.workerName)}
-              helperText={errors.workerName}
-              slotProps={{
-                ...params.slotProps,
-                htmlInput: { ...params.slotProps.htmlInput, dir: 'auto' },
-              }}
-            />
-          )}
+          names={props.names}
+          value={workerName}
+          onChange={setWorkerName}
+          error={Boolean(errors.workerName)}
+          helperText={errors.workerName}
         />
         <TextField
           id="ff-workplace"
@@ -313,32 +293,7 @@ export function FreeFormForm(props: {
           <Button type="submit" variant="contained" disabled={props.busy}>
             Save, next
           </Button>
-          <Button
-            onClick={(e) => setMore(e.currentTarget)}
-            disabled={props.busy}
-            aria-haspopup="menu"
-          >
-            More
-          </Button>
-          <Menu anchorEl={more} open={more !== null} onClose={() => setMore(null)}>
-            <MenuItem
-              onClick={() => {
-                setMore(null);
-                props.onSkip();
-              }}
-            >
-              Skip for now
-            </MenuItem>
-            <MenuItem
-              onClick={() => {
-                setMore(null);
-                props.onRemove();
-              }}
-              sx={{ color: 'error.main' }}
-            >
-              Remove ticket
-            </MenuItem>
-          </Menu>
+          <MoreMenu disabled={props.busy} onSkip={props.onSkip} onRemove={props.onRemove} />
         </Stack>
       </Stack>
     </form>

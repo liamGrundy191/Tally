@@ -417,3 +417,10 @@ Until now, results were judged by eye on four tickets. Liam was wary of this ste
 
 - **The decision:** the reading model moved from Claude Opus 5.5 to 5.6, at the same price per token. A graded run on the 45 test tickets was prepared, and the owner chose to skip it and judge the new model in use.
 - **Why the risk was accepted:** every value still passes the same checks, a ticket waits for a person's click by default, and going back is one setting. The accuracy gate was passed with 5.5, so it says nothing about 5.6.
+
+### 50. A cleanup that changes nothing
+
+- **Why now:** after months of features, the same small rules were written in several places and a few files had grown to do several jobs. The quiet weeks before the January trial were the time to tidy them.
+- **What changed:** repeated helpers became one each, the largest functions and web pages were split by job, comments that no longer matched the code were corrected, and unused prompts and a page nobody could reach were removed: about 900 fewer lines.
+- **Proving "no change":** besides the tests, the old and the new code ran side by side on the same input. Every scan of the test set was cut up identically, and two copies of a month, taken through reading, questions, corrections and removal, gave the same Excel cells and styles, PDFs, lists and history.
+- **Bugs found on the way were written down, not fixed here,** so that a change in behaviour is never hidden inside a tidy-up.

@@ -14,7 +14,7 @@ import {
   Post,
   Put,
 } from '@nestjs/common';
-import { MAX_BOXES, boxSchema, headingKey, parseList, putListSchema } from '@tally/shared';
+import { MAX_BOXES, boxSchema, parseList, putListSchema, rowKey } from '@tally/shared';
 import { Access, CurrentUser } from '../auth/access.ts';
 import type { SessionUser } from '../auth/http.ts';
 import { audit } from '../audit.ts';
@@ -167,7 +167,7 @@ export class BoxesController {
 
   /** Names and headings compared ignoring capitals and spaces, as Excel and a reader would. */
   private async unique(tx: Tx, box: { name: string; heading: string }, except?: string) {
-    const key = headingKey;
+    const key = rowKey;
     for (const other of await tx.ticketBox.findMany({ where: { id: { not: except } } })) {
       if (key(other.name) === key(box.name)) {
         throw new BadRequestException(`There is already a box named ${other.name}.`);

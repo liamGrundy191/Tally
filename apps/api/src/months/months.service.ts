@@ -1,6 +1,6 @@
 // Months (section 6.1): one per calendar month, created when its first ticket arrives.
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { boxesFor, hasHebrew, normaliseName } from '@tally/shared';
+import { boxesFor, hasHebrew, normaliseName, rowKey } from '@tally/shared';
 import { boxOrder } from '../lists/boxes.controller.ts';
 import {
   type DownloadKind,
@@ -9,7 +9,7 @@ import {
   PrismaClient,
   TicketStatus,
 } from '../generated/prisma/client.ts';
-import { finalGroups, lockMonth, mergeOnList, placeNamer, rowKey } from './organiser.ts';
+import { LONG, finalGroups, lockMonth, mergeOnList, placeNamer } from './organiser.ts';
 
 /**
  * Step 6c: the month a settled ticket date belongs to, created if this is its first ticket. Safe
@@ -48,17 +48,14 @@ export class MonthsService {
    * month's lock, so a download that races with Close is refused rather than left behind.
    */
   async recordDownload(userId: string, monthId: string, kind: DownloadKind, madeAt = new Date()) {
-    await this.prisma.$transaction(
-      async (tx) => {
-        await lockMonth(tx, monthId);
-        const month = await tx.month.findUnique({ where: { id: monthId } });
-        if (month?.status !== 'open') {
-          throw new ConflictException('This month is being closed or is closed.');
-        }
-        await tx.download.create({ data: { monthId, kind, userId, createdAt: madeAt } });
-      },
-      { timeout: 120_000, maxWait: 60_000 },
-    );
+    await this.prisma.$transaction(async (tx) => {
+      await lockMonth(tx, monthId);
+      const month = await tx.month.findUnique({ where: { id: monthId } });
+      if (month?.status !== 'open') {
+        throw new ConflictException('This month is being closed or is closed.');
+      }
+      await tx.download.create({ data: { monthId, kind, userId, createdAt: madeAt } });
+    }, LONG);
   }
 
   async get(id: string) {

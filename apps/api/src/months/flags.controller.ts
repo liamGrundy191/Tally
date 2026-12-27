@@ -1,9 +1,8 @@
-import { Body, Controller, HttpCode, NotFoundException, Param, Post } from '@nestjs/common';
+import { Body, Controller, HttpCode, Param, Post } from '@nestjs/common';
 import { resolveFlagSchema } from '@tally/shared';
-import { z } from 'zod';
 import { Access, CurrentUser } from '../auth/access.ts';
 import type { SessionUser } from '../auth/http.ts';
-import { validate } from '../validate.ts';
+import { idOr404, validate } from '../validate.ts';
 import { Organiser } from './organiser.ts';
 
 @Controller('flags')
@@ -15,7 +14,7 @@ export class FlagsController {
   @Post(':id/resolve')
   @HttpCode(204)
   async resolve(@CurrentUser() user: SessionUser, @Param('id') id: string, @Body() body: unknown) {
-    if (!z.uuid().safeParse(id).success) throw new NotFoundException('There is no such question.');
+    idOr404(id, 'There is no such question.');
     const { decision, keepGroupId } = validate(resolveFlagSchema, body);
     await this.organiser.resolve(user.id, id, decision, keepGroupId);
   }

@@ -1,8 +1,20 @@
 // Small pages and messages.
-import { Alert, Box, Button, Typography } from '@mui/material';
+import {
+  Alert,
+  Box,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+  Typography,
+} from '@mui/material';
 import { AGENCY_TIME_ZONE } from '@tally/shared';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { Link } from 'react-router';
+
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** A moment as its date in Israel (DD/MM/YY): when a month was closed, when an invite ends. */
 export const dateInIsrael = (iso: string) =>
@@ -21,19 +33,6 @@ export function Page({ title, children }: { title: string; children: ReactNode }
       </Typography>
       {children}
     </Box>
-  );
-}
-
-export function TicketTemplate() {
-  return (
-    <Page title="Ticket template">
-      <Typography sx={{ mb: 2 }}>
-        Print this page for the workers. Each A4 sheet has four tickets to cut apart.
-      </Typography>
-      <Button variant="contained" href="/api/templates/v1/pdf">
-        Download the ticket PDF
-      </Button>
-    </Page>
   );
 }
 
@@ -81,5 +80,40 @@ export function RouteError() {
         Something went wrong on this page. Reload it to try again.
       </Alert>
     </Box>
+  );
+}
+
+/** A yes/no question; Cancel has the focus, so Enter alone never confirms it. */
+export function ConfirmDialog(props: {
+  open: boolean;
+  title: string;
+  text: ReactNode;
+  confirm: string;
+  busy?: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  // After the dialog's own focus handling, which StrictMode runs twice and can move elsewhere.
+  useEffect(() => {
+    if (!props.open) return;
+    const id = setTimeout(() => cancel.current?.focus());
+    return () => clearTimeout(id);
+  }, [props.open]);
+  return (
+    <Dialog open={props.open} onClose={props.onClose} aria-labelledby="confirm-title">
+      <DialogTitle id="confirm-title">{props.title}</DialogTitle>
+      <DialogContent>
+        <DialogContentText>{props.text}</DialogContentText>
+      </DialogContent>
+      <DialogActions>
+        <Button ref={cancel} autoFocus onClick={props.onClose}>
+          Cancel
+        </Button>
+        <Button color="error" onClick={props.onConfirm} disabled={props.busy}>
+          {props.confirm}
+        </Button>
+      </DialogActions>
+    </Dialog>
   );
 }

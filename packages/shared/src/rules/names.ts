@@ -38,6 +38,12 @@ export function nameProblem(raw: string): NameProblem | null {
   return null;
 }
 
+/**
+ * Compared ignoring capitals and spaces only, as a reader of the Excel would: a worker's row (5.2),
+ * a box's name and heading (D79).
+ */
+export const rowKey = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+
 export const hasHebrew = (s: string) => /[֐-׿]/.test(s);
 
 /**

@@ -14,11 +14,12 @@ import { useMe } from './api.ts';
 import { AcceptInvite } from './pages/AcceptInvite.tsx';
 import { Admin } from './pages/Admin.tsx';
 import { Login } from './pages/Login.tsx';
-import { Month, Months } from './pages/Months.tsx';
+import { Month } from './pages/Month.tsx';
+import { Months } from './pages/Months.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { Upload } from './pages/Upload.tsx';
 import { ReviewLayout, ReviewNext, ReviewTicket } from './review/Review.tsx';
-import { ErrorMessage, NotFound, RouteError, TicketTemplate } from './pages/simple.tsx';
+import { ErrorMessage, NotFound, RouteError } from './pages/simple.tsx';
 
 function RequireAuth() {
   const me = useMe();
@@ -160,7 +161,6 @@ export const routes: RouteObject[] = [
               // Old links (D79): the lists moved to Settings, the questions to the month page.
               { path: '/lists', element: <Navigate to="/settings" replace /> },
               { path: '/workplaces', element: <Navigate to="/months" replace /> },
-              { path: '/template', element: <TicketTemplate /> },
               { element: <RequireAdmin />, children: [{ path: '/admin', element: <Admin /> }] },
               { path: '*', element: <NotFound /> },
             ],

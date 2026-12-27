@@ -16,9 +16,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api, type MonthDetail, useMonth } from '../api.ts';
-import { ConfirmDialog } from '../review/Review.tsx';
-import { plural } from './Months.tsx';
-import { ErrorMessage } from './simple.tsx';
+import { ConfirmDialog, ErrorMessage, plural } from './simple.tsx';
 
 type Question = MonthDetail['questions'][number];
 type Side = Question['groups'][number];
