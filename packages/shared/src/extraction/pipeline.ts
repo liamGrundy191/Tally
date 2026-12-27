@@ -13,6 +13,7 @@ import {
 } from '../rules/ticket.ts';
 import type { TicketTemplate } from '../templates/v1.ts';
 import type { ExtractionInput, ExtractionPass, TicketExtractor, Usage } from './extractor.ts';
+import { stopsReading } from './retry.ts';
 
 export interface BatchItem {
   /** The prepared ticket; lists are taken from the batch options. */
@@ -49,8 +50,6 @@ export interface BatchOptions {
   onTicketDone?: (done: number, total: number) => void;
 }
 
-/** A refused API key fails every call, so it stops the whole batch instead of every ticket. */
-const isAuthError = (e: unknown) => (e as { status?: number } | null)?.status === 401;
 const message = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 
 export async function readBatch(items: readonly BatchItem[], opts: BatchOptions) {
@@ -97,11 +96,11 @@ export async function readBatch(items: readonly BatchItem[], opts: BatchOptions)
           out.checked = checkExtraction(a, b, opts.settings, { ...lists, thirdRead: c });
         } catch (e) {
           // Pass C only improves suggestions; without it the ticket is still fully checked.
-          if (isAuthError(e)) throw e;
+          if (stopsReading(e)) throw e;
         }
       }
     } catch (e) {
-      if (isAuthError(e)) throw e;
+      if (stopsReading(e)) throw e;
       out.checked = null;
       out.error = message(e);
     }
@@ -132,7 +131,7 @@ export async function readBatch(items: readonly BatchItem[], opts: BatchOptions)
       t.checked = withRetriedName(t.checked, retry);
       t.secondLook = { candidates, settled: retry.nameFromList };
     } catch (e) {
-      if (isAuthError(e)) throw e;
+      if (stopsReading(e)) throw e;
       t.secondLook = { candidates, settled: false }; // the first reading stands
     }
   });

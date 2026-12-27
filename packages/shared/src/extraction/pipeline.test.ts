@@ -149,6 +149,17 @@ describe('reading a batch', () => {
     await expect(run(x, [item('t1')])).rejects.toThrow('401');
   });
 
+  it('stops the whole batch when there is no credit left, but not for one bad request (D82)', async () => {
+    const error = (message: string) => Object.assign(new Error(message), { status: 400 });
+    const broke = new ScriptedExtractor({
+      't1:A': [error('400 Your credit balance is too low to access the Anthropic API.')],
+    });
+    await expect(run(broke, [item('t1')])).rejects.toThrow('credit balance');
+    const bad = new ScriptedExtractor({ 't1:A': [error('400 image: could not process')] });
+    const [t] = await run(bad, [item('t1')]);
+    expect(t!.error).toMatch(/could not process/);
+  });
+
   it('adds the image flags to the ticket', async () => {
     const x = new ScriptedExtractor({ 't1:A': [answer()], 't1:B': [answer()] });
     const [t] = await run(x, [item('t1', [{ code: 'IMAGE_BLURRY' }])]);

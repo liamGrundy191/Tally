@@ -2,11 +2,13 @@
 // file storage, while another open month is untouched (6.1, 6.4). Names here are invented.
 import type { INestApplication } from '@nestjs/common';
 import { imageToJpeg, pdfToImages } from '@tally/shared/imaging';
+import ExcelJS from 'exceljs';
 import { PDFDocument } from 'pdf-lib';
 import { PgBoss } from 'pg-boss';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DownloadKind, MonthStatus } from '../src/generated/prisma/client.ts';
 import { monthOf } from '../src/months/months.service.ts';
+import { lockMonth } from '../src/months/organiser.ts';
 import { Purger } from '../src/months/purge.ts';
 import { CHECK_MONTHS } from '../src/queue.ts';
 import { ReadingConfig } from '../src/reading/config.ts';
@@ -269,6 +271,27 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       expect(res.body.message).toBe(
         'You changed something after your last download. Download the files again first.',
       );
+      // A change half saved while the files are made: they wait for it, or it would be in neither
+      // file and older than both, and Close would delete its hours (D82).
+      const late = await ticket(u, oct.monthId, oct.groupId, 'Omer', {
+        status: 'needs_review',
+        shiftDate: new Date(Date.UTC(2026, 9, 6)),
+      });
+      let written!: () => void;
+      const halfSaved = new Promise<void>((r) => (written = r));
+      const change = prisma.$transaction(async (tx) => {
+        await lockMonth(tx, oct.monthId);
+        await tx.ticket.update({ where: { id: late.id }, data: { status: 'verified' } });
+        written();
+        await new Promise((r) => setTimeout(r, 1500));
+      });
+      await halfSaved;
+      const excel = await owner.download(`/api/months/${oct.monthId}/excel`);
+      await change;
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load(excel.bytes as never);
+      expect(book.getWorksheet('חוות אוקטובר')!.getColumn(1).values).toContain('Omer');
+      await prisma.ticket.delete({ where: { id: late.id } });
       await downloadBoth(oct.monthId);
       expect((await close(oct.monthId, ' october  2026 ')).status).toBe(202);
       const m = await prisma.month.findUniqueOrThrow({ where: { id: oct.monthId } });

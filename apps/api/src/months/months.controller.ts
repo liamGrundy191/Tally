@@ -46,7 +46,7 @@ export class MonthsController {
   @Header('Cache-Control', 'private, no-store')
   async download(@CurrentUser() user: SessionUser, @Param('id') id: string) {
     // Counted from before the file is read: a save meanwhile is not in it (D66).
-    const madeAt = new Date();
+    const madeAt = await this.months.downloadStarts(monthId(id));
     const { file, filename } = await this.excel.export(monthId(id));
     await this.months.recordDownload(user.id, id, 'excel', madeAt);
     return new StreamableFile(file, {
@@ -76,7 +76,7 @@ export class MonthsController {
         disposition: `attachment; filename="workplace.pdf"; filename*=UTF-8''${encoded}`,
       });
     }
-    const madeAt = new Date();
+    const madeAt = await this.months.downloadStarts(monthId(id));
     const file = await this.pdfs.all(monthId(id));
     // Only all the PDFs count towards closing (6.1), not one workplace's.
     await this.months.recordDownload(user.id, id, 'pdfs', madeAt);

@@ -47,4 +47,11 @@ describe('boxesFor (D79)', () => {
     expect(boxesFor(boxes, workplaces, 'Avi', 'zoot').map((b) => b.id)).toEqual(['57']);
     expect(boxesFor(boxes, workplaces, 'Noa', 'קנטה')).toEqual([]);
   });
+
+  it('asks for either place when two places share a spelling, never only the first (D82)', () => {
+    const shared = [...workplaces, { name: 'זוט', spellings: ['Zoot'] }];
+    expect(boxesFor(boxes, shared, 'Avi', 'Zoot').map((b) => b.id)).toEqual(['57']);
+    expect(boxesFor(boxes, shared, 'Dana', 'זוט').map((b) => b.id)).toEqual(['m']);
+    expect(boxesFor(boxes, shared, 'Avi', 'זוט')).toEqual([]);
+  });
 });

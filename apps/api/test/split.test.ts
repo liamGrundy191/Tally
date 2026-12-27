@@ -223,6 +223,17 @@ describe.skipIf(!databaseUrl || !storageConfigured)('splitting an upload (step 2
     expect(await readJobs(uploadId)).toBe(1);
   });
 
+  it('asks for a new scan when the file is gone from storage, instead of waiting forever (D82)', async () => {
+    const { uploadId } = await upload('gone.pdf', 2);
+    const { s3KeyOriginal } = await prisma.upload.findUniqueOrThrow({ where: { id: uploadId } });
+    await storage.remove(s3KeyOriginal!);
+    await split(uploadId);
+    expect(await prisma.upload.findUnique({ where: { id: uploadId } })).toMatchObject({
+      s3KeyOriginal: null,
+      failedPages: [0, 1],
+    });
+  });
+
   it('splits nothing from a file replaced after it was checked (T4.1)', async () => {
     const { uploadId } = await upload('swapped.pdf', 2);
     const { s3KeyOriginal } = await prisma.upload.findUniqueOrThrow({ where: { id: uploadId } });

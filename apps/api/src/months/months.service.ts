@@ -44,10 +44,21 @@ export class MonthsService {
   }
 
   /**
+   * The time a download counts from, taken while no change to the month is half saved: a change
+   * under way then would be missing from the file yet look older than it, and Close would lose it.
+   */
+  downloadStarts(monthId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await lockMonth(tx, monthId);
+      return new Date();
+    }, LONG);
+  }
+
+  /**
    * Closing needs one download of each file (6.1). Recorded after the file is built, under the
    * month's lock, so a download that races with Close is refused rather than left behind.
    */
-  async recordDownload(userId: string, monthId: string, kind: DownloadKind, madeAt = new Date()) {
+  async recordDownload(userId: string, monthId: string, kind: DownloadKind, madeAt: Date) {
     await this.prisma.$transaction(async (tx) => {
       await lockMonth(tx, monthId);
       const month = await tx.month.findUnique({ where: { id: monthId } });

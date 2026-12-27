@@ -759,10 +759,6 @@ export class TicketsService {
         boxSaved: false,
         readRound: { increment: 1 },
       });
-      // shortcut: an older reading job of this upload that pg-boss retries at this moment could
-      // read the ticket too (one reading paid twice, saved once); rare, so not built around. A
-      // job that used up its retries leaves tickets processing, which blocks reading any ticket of
-      // that upload again until it is fixed by hand.
       await this.boss.send(
         READ_UPLOAD,
         { uploadId: t.uploadId, speed: 'now' },

@@ -424,3 +424,10 @@ Until now, results were judged by eye on four tickets. Liam was wary of this ste
 - **What changed:** repeated helpers became one each, the largest functions and web pages were split by job, comments that no longer matched the code were corrected, and unused prompts and a page that nothing linked to were removed: about 200 fewer lines, mostly the prompts.
 - **Proving "no change":** besides the tests, the old and the new code ran side by side on the same input. Every scan of the test set was cut up identically, and two copies of a month, taken through reading, questions, corrections and removal, gave the same Excel cells and styles, PDFs, lists and history.
 - **Bugs found on the way were written down, not fixed here,** so that a change in behaviour is never hidden inside a tidy-up.
+
+### 51. A bug hunt for the ordinary bad day
+
+- **What was looked for:** not wrong code so much as ordinary bad luck: a laptop that goes to sleep, internet that drops for a minute, credit that runs out, two things happening at the same moment.
+- **Suspicions were tested, not trusted.** Each one was first reproduced with a small script against the real queue and database. Some were dropped: making the Excel of 900 tickets was feared to be too slow and took about a second.
+- **The most serious one was rare and silent.** A download that overlapped a change being saved could leave out a ticket's hours, and closing the month would then delete them for good. It needed bad timing, but it broke the project's first promise, so it was fixed at its cause.
+- **The most likely one cost money.** A sleeping laptop looks like a crashed one to a job queue, so the same tickets were read, and paid for, twice.

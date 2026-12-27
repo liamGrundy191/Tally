@@ -14,6 +14,10 @@ import {
   buildRequest,
   withCache,
 } from './extractor.ts';
+import { isPermanent } from './retry.ts';
+
+/** Failed tries in a row before a sent batch is given up: a day of them, at the usual 30 seconds. */
+const MAX_FAILED_POLLS = 2880;
 
 /**
  * Requests sharing their start (the same pass and lists) are cached when at least this many are in
@@ -140,6 +144,21 @@ export class AnthropicBatchExtractor implements TicketExtractor {
     }
   }
 
+  /**
+   * Asks again until it is answered. The batch is already sent and paid for, so an internet outage
+   * or a laptop waking from sleep must not drop it and send a new one.
+   */
+  private async patiently<T>(ask: () => Promise<T>): Promise<T> {
+    for (let failed = 1; ; failed++) {
+      try {
+        return await ask();
+      } catch (error) {
+        if (isPermanent(error) || this.cancelled || failed >= MAX_FAILED_POLLS) throw error;
+        await new Promise((r) => setTimeout(r, this.pollMs));
+      }
+    }
+  }
+
   private async run(group: Pending[]): Promise<void> {
     if (group.length === 0) return;
     if (this.cancelled) {
@@ -157,7 +176,7 @@ export class AnthropicBatchExtractor implements TicketExtractor {
       let status = batch;
       while (status.processing_status !== 'ended') {
         await new Promise((r) => setTimeout(r, this.pollMs));
-        status = await this.client.messages.batches.retrieve(batch.id);
+        status = await this.patiently(() => this.client.messages.batches.retrieve(batch.id));
         const c = status.request_counts;
         const done = c.succeeded + c.errored + c.canceled + c.expired;
         this.onStatus?.({ batchId: batch.id, requests: group.length, done, state: 'waiting' });
@@ -169,21 +188,24 @@ export class AnthropicBatchExtractor implements TicketExtractor {
         done: group.length,
         state: 'ended',
       });
-      for await (const item of await this.client.messages.batches.results(batch.id)) {
-        const p = byId.get(item.custom_id);
-        if (!p) continue;
-        byId.delete(item.custom_id);
-        const r = item.result;
-        if (r.type !== 'succeeded') {
-          p.reject(new ExtractionError('invalid_output', `The batch request ${r.type}.`));
-          continue;
+      // A download cut off half way starts again; results already handed out are skipped.
+      await this.patiently(async () => {
+        for await (const item of await this.client.messages.batches.results(batch.id)) {
+          const p = byId.get(item.custom_id);
+          if (!p) continue;
+          byId.delete(item.custom_id);
+          const r = item.result;
+          if (r.type !== 'succeeded') {
+            p.reject(new ExtractionError('invalid_output', `The batch request ${r.type}.`));
+            continue;
+          }
+          try {
+            p.resolve(toSuccess(r.message, parseAnswer(r.message), p.input));
+          } catch (error) {
+            p.reject(error);
+          }
         }
-        try {
-          p.resolve(toSuccess(r.message, parseAnswer(r.message), p.input));
-        } catch (error) {
-          p.reject(error);
-        }
-      }
+      });
     } catch (error) {
       for (const p of byId.values()) p.reject(error); // e.g. the key was refused: the caller decides
       return;

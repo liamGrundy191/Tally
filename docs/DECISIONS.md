@@ -844,3 +844,15 @@ A cleanup with no change in behaviour, before the January trial. Two things went
 - **The web app's `/template` page**, which nothing linked to. The ticket PDF is still printed from the app and by `pnpm ticket:pdf`.
 
 Left in place: the code that finishes an upload split before D71 or sent as "another ticket" before D76, until someone has checked that the home laptop holds no such upload.
+
+## D82 · Bugs found after the cleanup, and their fixes
+
+A bug hunt over the code after D81. Each fix has a test that fails on the old code.
+
+- **A download waits for a change being saved.** The Excel or the PDFs, made while a ticket was half saved, could miss that ticket while its change looked older than the download; Close then accepted the month and deleted those hours. A download's time is now taken while no change to the month is under way.
+- **A batch already sent is never dropped for a lost connection.** One failed question about it, or a results download cut off, sent (and paid for) a second batch, and an outage of about 40 seconds marked every ticket "type it in". Tally now keeps asking about the same batch, for up to a day of failed tries. D43's "paid twice" remains only for a worker that stops in the middle of a batch.
+- **One job at a time per upload.** After the laptop sleeps, the queue takes a reading job for dead and starts it again while the first is still running: both read, and both were paid. The second now waits and finds the work done.
+- **No credit left stops the reading, not the tickets.** Like a refused key (and a missing permission or model), it fails every ticket alike, so the tickets wait to be read instead of all going to a person to type in.
+- **An upload whose job is gone is taken up again**, every hour and when the worker starts. Before, its tickets waited forever and no month could close. Kept answers are not paid for again. After adding credit, reading goes on by itself within the hour.
+- **A file gone from storage before it was split** is reported as pages to scan again. It would have waited forever, with the same effect on closing.
+- **A place spelling on two list lines is asked about** when a ticket is read ("Is this X or Y?"), where the last line used to win silently; D78 already treated it so elsewhere. For ticket boxes such a spelling counts for both places, so a person sees the box ticked and decides, where only the first line counted before.

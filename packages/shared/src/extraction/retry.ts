@@ -3,7 +3,22 @@
 import type { TicketExtractor } from './extractor.ts';
 
 /** A refused key (401) or a malformed request (400) fails the same way every time. */
-const PERMANENT = new Set([400, 401, 403, 404]);
+const PERMANENT = new Set([400, 401, 402, 403, 404]);
+export const isPermanent = (e: unknown) => {
+  const status = (e as { status?: number } | null)?.status;
+  return status !== undefined && PERMANENT.has(status);
+};
+
+/**
+ * Errors that fail every ticket alike, whatever is on it: a refused key, no permission, a model
+ * that is gone, no credit left (which comes as a 400). They stop the whole job, and its tickets
+ * wait to be read, instead of sending every one of them to a person to type in.
+ */
+export const stopsReading = (e: unknown) => {
+  const { status, message } = (e ?? {}) as { status?: number; message?: string };
+  if (status === 400) return /credit balance/i.test(message ?? '');
+  return isPermanent(e);
+};
 
 export function withRetries(
   extractor: TicketExtractor,
@@ -17,8 +32,7 @@ export function withRetries(
         try {
           return await extractor.extract(input, template, pass);
         } catch (e) {
-          const status = (e as { status?: number } | null)?.status;
-          if (attempt >= attempts || (status !== undefined && PERMANENT.has(status))) throw e;
+          if (attempt >= attempts || isPermanent(e)) throw e;
           await new Promise((r) => setTimeout(r, firstWaitMs * 2 ** (attempt - 1)));
         }
       }

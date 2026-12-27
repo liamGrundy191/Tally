@@ -7,6 +7,7 @@ import { toSuccess } from './anthropic.ts';
 import { AnthropicBatchExtractor } from './batch.ts';
 import { type ExtractionInput, type ExtractionPass, loadPrompt } from './extractor.ts';
 import { readBatch } from './pipeline.ts';
+import { withRetries } from './retry.ts';
 
 const settings = { today: '2026-11-18', minShiftHours: 2, maxShiftHours: 16, maxDateAgeDays: 45 };
 const good: RawTicketValues = {
@@ -352,6 +353,48 @@ describe('batch mode', () => {
     }) as never;
     const x = new AnthropicBatchExtractor({ ...fast, client: stub.client });
     await expect(x.extract(input('t1'), TEMPLATE_V1, 'A')).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('keeps waiting for a batch already sent while the internet is down (D82)', async () => {
+    const stub = stubClient(() => ({ type: 'answer', json: answer() }));
+    const batches = stub.client.messages.batches;
+    const { retrieve, results } = batches;
+    let down = 8; // longer than withRetries would try
+    batches.retrieve = (async (id: string) => {
+      if (down-- > 0) throw new Error('Connection error.');
+      return retrieve(id);
+    }) as never;
+    let cut = true;
+    batches.results = (async (id: string) => {
+      const all = await results(id);
+      return (async function* () {
+        for await (const r of all) {
+          yield r;
+          if (cut) {
+            cut = false;
+            throw new Error('terminated'); // the download stops after the first result
+          }
+        }
+      })();
+    }) as never;
+    const x = withRetries(new AnthropicBatchExtractor({ ...fast, client: stub.client }), {
+      firstWaitMs: 1,
+    });
+    const reads = await Promise.all([
+      x.extract(input('t1'), TEMPLATE_V1, 'A'),
+      x.extract(input('t2'), TEMPLATE_V1, 'A'),
+    ]);
+    expect(reads).toHaveLength(2);
+    expect(stub.created).toHaveLength(1); // sent, and paid for, once
+  });
+
+  it('gives up a batch the server no longer knows', async () => {
+    const stub = stubClient(() => ({ type: 'answer', json: answer() }));
+    stub.client.messages.batches.retrieve = (async () => {
+      throw Object.assign(new Error('not found'), { status: 404 });
+    }) as never;
+    const x = new AnthropicBatchExtractor({ ...fast, client: stub.client });
+    await expect(x.extract(input('t1'), TEMPLATE_V1, 'A')).rejects.toMatchObject({ status: 404 });
   });
 
   it('can cancel a batch that is still running', async () => {
