@@ -294,14 +294,20 @@ export class Purger {
     }
     await this.deleteStrays();
     // An upload left with no tickets (all removed or read again elsewhere): kept a week, then gone.
-    // One whose pages were refused (D77) keeps its notice longer: it is all that says to rescan.
+    // One with pages refused (D77) or never opened (D82) keeps its notice longer: it is all that
+    // says to rescan.
     const ago = (days: number) => new Date(Date.now() - days * 24 * 3600_000);
     const empty = await this.prisma.upload.findMany({
       where: {
         s3KeyOriginal: null,
         tickets: { none: {} },
         OR: [
-          { createdAt: { lt: ago(7) }, mixedPages: { isEmpty: true } },
+          {
+            createdAt: { lt: ago(7) },
+            mixedPages: { isEmpty: true },
+            // Null on an upload from before the column (it has no default).
+            OR: [{ failedPages: { isEmpty: true } }, { failedPages: { equals: null } }],
+          },
           { createdAt: { lt: ago(45) } },
         ],
       },

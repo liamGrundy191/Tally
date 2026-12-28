@@ -102,6 +102,15 @@ export class UploadsService {
       }
       try {
         const upload = await this.prisma.$transaction(async (tx) => {
+          // The same file, held but with not one page ever opened (gone from storage before it was
+          // split, D82): this copy takes its place, or it could never be read.
+          const lost = await tx.upload.findUnique({
+            where: { sha256, s3KeyOriginal: null, tickets: { none: {} } },
+          });
+          if (lost && lost.failedPages.length === lost.pageCount) {
+            await tx.auditEntry.deleteMany({ where: { entity: 'Upload', entityId: lost.id } });
+            await tx.upload.deleteMany({ where: { id: lost.id } });
+          }
           const upload = await tx.upload.create({
             data: {
               id,

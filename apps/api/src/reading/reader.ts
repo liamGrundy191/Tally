@@ -113,6 +113,7 @@ export class Reader {
           firstWaitMs: this.config.firstRetryWaitMs,
         }),
         new Map(tickets.map((t) => [t.id, t.readRound])),
+        knownNames,
       ),
       template: TEMPLATE_V1,
       settings: this.config.settings(),
@@ -132,21 +133,35 @@ export class Reader {
   /**
    * Keeps every answer as it arrives, and gives back a kept answer instead of asking again, so a
    * job restarted after a crash pays for no reading twice (D43). A ticket sent to be read again
-   * starts a new round, which the kept answers of earlier rounds do not answer.
+   * starts a new round, which the kept answers of earlier rounds do not answer. A kept answer
+   * holds when the lists have changed since (D82): it is checked against the lists of now.
    */
-  private saved(extractor: TicketExtractor, rounds: ReadonlyMap<string, number>): TicketExtractor {
+  private saved(
+    extractor: TicketExtractor,
+    rounds: ReadonlyMap<string, number>,
+    listed: readonly string[],
+  ): TicketExtractor {
     return {
       extract: async (input, template, pass) => {
         const round = rounds.get(input.id) ?? 0;
-        const lists = [input.knownWorkplaces ?? [], input.knownNames ?? []];
+        // The second look (D28) adds names after the list's own; the first look adds none.
+        const added = (input.knownNames ?? []).slice(listed.length);
         const listsKey = createHash('sha256')
-          .update(JSON.stringify(round > 0 ? [...lists, round] : lists)) // round 0 keeps its old keys
+          .update(JSON.stringify([added, round]))
           .digest('hex');
         const where = { ticketId_pass_listsKey: { ticketId: input.id, pass, listsKey } };
         const kept = await this.prisma.reading.findUnique({ where });
         if (kept) {
+          const answer = kept.answer as unknown as ExtractionResult;
+          // An entry that has left the list since settles nothing: a person is asked.
+          const still = (match: string | null, list: readonly string[] = []) =>
+            match !== null && list.includes(match) ? match : null;
           return {
-            result: kept.answer as unknown as ExtractionResult,
+            result: {
+              ...answer,
+              workplaceMatch: still(answer.workplaceMatch, input.knownWorkplaces),
+              nameMatch: still(answer.nameMatch, input.knownNames),
+            },
             model: kept.model,
             promptVersion: kept.promptVersion,
             usage: { inputTokens: 0, outputTokens: 0 }, // already paid for

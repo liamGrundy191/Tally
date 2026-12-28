@@ -14,7 +14,7 @@ import {
   buildRequest,
   withCache,
 } from './extractor.ts';
-import { isPermanent } from './retry.ts';
+import { isPermanent, stopsReading } from './retry.ts';
 
 /** Failed tries in a row before a sent batch is given up: a day of them, at the usual 30 seconds. */
 const MAX_FAILED_POLLS = 2880;
@@ -25,6 +25,17 @@ const MAX_FAILED_POLLS = 2880;
  * pays from the second hit on.
  */
 export const MIN_SHARED_FOR_CACHE = 3;
+
+/** Errors inside a batch come without the HTTP status the same error has in a direct call. */
+const STATUS: Partial<Record<string, number>> = {
+  invalid_request_error: 400,
+  authentication_error: 401,
+  billing_error: 402,
+  permission_error: 403,
+  not_found_error: 404,
+  rate_limit_error: 429,
+  overloaded_error: 529,
+};
 
 interface Pending {
   id: string;
@@ -128,12 +139,16 @@ export class AnthropicBatchExtractor implements TicketExtractor {
       for (const p of shared) p.params = withCache(p.params, '1h');
       first.push(shared[0]!);
     }
-    await Promise.all(first.map((p) => this.now(p)));
-    await this.run(group.filter((p) => !first.includes(p)));
+    const errors = await Promise.all(first.map((p) => this.now(p)));
+    const rest = group.filter((p) => !first.includes(p));
+    // What refused these refuses the rest too: a batch sent now could be paid for with nobody waiting.
+    const refused = errors.find(stopsReading);
+    if (refused) for (const p of rest) p.reject(refused);
+    else await this.run(rest);
   }
 
-  /** One request read straight away, at the full price; its answer is used like any other. */
-  private async now(p: Pending): Promise<void> {
+  /** One request read straight away, at the full price; its answer is used like any other. Returns its error. */
+  private async now(p: Pending): Promise<unknown> {
     try {
       const message = await this.client.messages.create(
         p.params as Anthropic.MessageCreateParamsNonStreaming,
@@ -141,6 +156,7 @@ export class AnthropicBatchExtractor implements TicketExtractor {
       p.resolve(toSuccess(message, parseAnswer(message), p.input));
     } catch (error) {
       p.reject(error); // an API error is retried by the caller; a bad answer is a failed attempt
+      return error;
     }
   }
 
@@ -195,6 +211,12 @@ export class AnthropicBatchExtractor implements TicketExtractor {
           if (!p) continue;
           byId.delete(item.custom_id);
           const r = item.result;
+          if (r.type === 'errored') {
+            const { type, message } = r.error.error;
+            const error = new ExtractionError('invalid_output', `The batch request: ${message}`);
+            p.reject(Object.assign(error, { status: STATUS[type] }));
+            continue;
+          }
           if (r.type !== 'succeeded') {
             p.reject(new ExtractionError('invalid_output', `The batch request ${r.type}.`));
             continue;

@@ -50,7 +50,7 @@ function whoIs(params: Params): { ticket: string; pass: ExtractionPass } {
 type Reply =
   | { type: 'answer'; json: unknown; stop?: Anthropic.Message['stop_reason'] }
   | { type: 'text'; text: string }
-  | { type: 'errored' }
+  | { type: 'errored'; error?: string }
   | { type: 'expired' };
 
 /** A stand-in batches API: answers each request with `reply`, results in reverse order. */
@@ -95,7 +95,14 @@ function stubClient(reply: (who: { ticket: string; pass: ExtractionPass }) => Re
             for (const r of [...requests].reverse()) {
               const rep = reply(whoIs(r.params));
               if (rep.type === 'errored' || rep.type === 'expired') {
-                yield { custom_id: r.custom_id, result: { type: rep.type } };
+                const error = {
+                  type: (rep.type === 'errored' && rep.error) || 'api_error',
+                  message: 'from the API',
+                };
+                yield {
+                  custom_id: r.custom_id,
+                  result: { type: rep.type, error: { type: 'error', error } },
+                };
                 continue;
               }
               const text = rep.type === 'answer' ? JSON.stringify(rep.json) : rep.text;
@@ -195,6 +202,19 @@ describe('batch mode', () => {
       );
       expect(reads.map((r) => r.status)).toEqual(['rejected', 'fulfilled', 'fulfilled']);
       expect(stub.created[0]).toHaveLength(2);
+    });
+
+    it('sends no batch when the warm-up is refused for want of credit (D82)', async () => {
+      const stub = stubClient(() => ({ type: 'answer', json: answer() }));
+      (stub.client.messages as { create: unknown }).create = async () => {
+        throw Object.assign(new Error('Your credit balance is too low'), { status: 400 });
+      };
+      const x = new AnthropicBatchExtractor({ ...fast, client: stub.client });
+      const reads = await Promise.allSettled(
+        ['t1', 't2', 't3'].map((id) => x.extract(input(id), TEMPLATE_V1, 'A')),
+      );
+      expect(reads.map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected']);
+      expect(stub.created).toHaveLength(0);
     });
 
     it('sends no batch after reading was stopped during the warm-up', async () => {
@@ -326,6 +346,17 @@ describe('batch mode', () => {
       'invalid_output',
       'invalid_output',
     ]);
+  });
+
+  it('says why a request inside a batch was refused, so a billing problem stops the reading (D82)', async () => {
+    const status = async (error: string) => {
+      const stub = stubClient(() => ({ type: 'errored', error }));
+      const x = new AnthropicBatchExtractor({ ...fast, client: stub.client });
+      return x.extract(input('t1'), TEMPLATE_V1, 'A').catch((e: { status?: number }) => e.status);
+    };
+    expect(await status('billing_error')).toBe(402);
+    expect(await status('overloaded_error')).toBe(529);
+    expect(await status('api_error')).toBeUndefined(); // this ticket's own failure
   });
 
   it('fails a request whose result never came back, instead of waiting forever', async () => {

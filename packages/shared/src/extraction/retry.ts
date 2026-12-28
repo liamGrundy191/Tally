@@ -1,5 +1,6 @@
 // Section 10: an extractor error or rate limit is retried with growing waits, at most 5 attempts in
 // all. An unusable answer counts as a failed attempt too.
+import Anthropic from '@anthropic-ai/sdk';
 import type { TicketExtractor } from './extractor.ts';
 
 /** A refused key (401) or a malformed request (400) fails the same way every time. */
@@ -9,15 +10,20 @@ export const isPermanent = (e: unknown) => {
   return status !== undefined && PERMANENT.has(status);
 };
 
+/** A rate or spending limit, or a service that is down or overloaded. Not 500: that can be one ticket's. */
+const UNAVAILABLE = new Set([429, 502, 503, 504, 529]);
+
 /**
- * Errors that fail every ticket alike, whatever is on it: a refused key, no permission, a model
- * that is gone, no credit left (which comes as a 400). They stop the whole job, and its tickets
- * wait to be read, instead of sending every one of them to a person to type in.
+ * Errors that fail every ticket alike, whatever is on it: no internet, a refused key, no
+ * permission, a model that is gone, no credit left or a spending limit reached (which can come as a
+ * 400). They stop the whole job, and its tickets wait to be read, instead of sending every one of
+ * them to a person to type in.
  */
 export const stopsReading = (e: unknown) => {
+  if (e instanceof Anthropic.APIConnectionError) return true;
   const { status, message } = (e ?? {}) as { status?: number; message?: string };
-  if (status === 400) return /credit balance/i.test(message ?? '');
-  return isPermanent(e);
+  if (status === 400) return /credit balance|usage limits/i.test(message ?? '');
+  return isPermanent(e) || (status !== undefined && UNAVAILABLE.has(status));
 };
 
 export function withRetries(

@@ -275,11 +275,11 @@ describe.skipIf(!databaseUrl || !storageConfigured)('reading tickets (T1.4)', ()
   });
 
   describe('a job started again, or gone (D82)', () => {
-    /** A read upload set back to waiting, with no kept answers and no job. */
-    async function waiting(name: string) {
+    /** A read upload set back to waiting, with no job, and no kept answers unless asked. */
+    async function waiting(name: string, keepAnswers = false) {
       const [t] = await read(name, ['clean']);
       await prisma.flag.deleteMany({ where: { ticketId: t!.id } });
-      await prisma.reading.deleteMany({ where: { ticketId: t!.id } });
+      if (!keepAnswers) await prisma.reading.deleteMany({ where: { ticketId: t!.id } });
       await prisma.ticket.update({
         where: { id: t!.id },
         data: { status: 'processing', monthId: null, workplaceGroupId: null },
@@ -307,6 +307,37 @@ describe.skipIf(!databaseUrl || !storageConfigured)('reading tickets (T1.4)', ()
         slow = false;
       }
       expect(answered.sort()).toEqual([`${t.id}:A`, `${t.id}:B`]);
+    });
+
+    it('does not pay again for kept answers when the lists changed since', async () => {
+      const t = await waiting('lists changed.pdf', true);
+      const added = await prisma.listEntry.create({ data: { kind: 'name', name: 'Omer' } });
+      try {
+        await resumeUploads(app.get(PrismaClient), app.get(PgBoss));
+        expect(await isRead(t.id)).toMatchObject({ status: 'verified', workerName: 'Yael' });
+        expect(answered).toEqual([]);
+      } finally {
+        await prisma.listEntry.delete({ where: { id: added.id } });
+      }
+    });
+
+    it('asks about a kept answer whose place has left the list since', async () => {
+      const place = { kind: 'workplace' as const, spellings: [] };
+      await prisma.listEntry.create({ data: { ...place, name: 'סופר פארם' } });
+      match = 'סופר פארם';
+      try {
+        const t = await waiting('place gone.pdf', true);
+        await prisma.listEntry.deleteMany({ where: { kind: 'workplace' } });
+        await prisma.listEntry.create({ data: { ...place, name: 'חוות גולן' } });
+        await resumeUploads(app.get(PrismaClient), app.get(PgBoss));
+        expect(await isRead(t.id)).toMatchObject({ status: 'needs_review' });
+        const flags = await prisma.flag.findMany({ where: { ticketId: t.id } });
+        expect(codes({ flags })).toEqual(['WORKPLACE_NOT_ON_LIST:workplace']);
+        expect(answered).toEqual([]);
+      } finally {
+        match = null;
+        await prisma.listEntry.deleteMany({ where: { kind: 'workplace' } });
+      }
     });
 
     it('takes up an upload whose job is gone, and leaves one whose job is alive', async () => {

@@ -267,7 +267,7 @@ model Reading {
   ticketId         String         @db.Uuid
   ticket           Ticket         @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   pass             ExtractionPass
-  /// Which lists the reader was given: the second look at names (D28) has a longer names list.
+  /// Which look this was: the names the second look (D28) added to the list, and the round (D82).
   listsKey         String
   /// The validated answer: every field's value, legibility and suggestion (D24), and more.
   answer           Json

@@ -146,6 +146,26 @@ describe.skipIf(!databaseUrl || !storageConfigured)('uploading scans (T1.3)', ()
     expect((await files.keys()).filter((k) => k.startsWith('uploads/'))).toEqual([]);
   });
 
+  it('takes the same file again when not one page of it was ever read (D82)', async () => {
+    const data = await pdf(3);
+    const first = (await upload('lost.pdf', data)) as { uploadId: string };
+    const set = (failedPages: number[]) =>
+      prisma.$transaction([
+        prisma.ticket.deleteMany({ where: { uploadId: first.uploadId } }),
+        prisma.upload.update({
+          where: { id: first.uploadId },
+          data: { s3KeyOriginal: null, failedPages },
+        }),
+      ]);
+    await set([1]); // the other pages were read, and their tickets deleted with their month
+    expect(await upload('lost.pdf', data)).toMatchObject({ status: 'duplicate' });
+    await set([0, 1, 2]);
+    const again = await upload('lost.pdf', data);
+    expect(again).toMatchObject({ status: 'queued' });
+    expect(await prisma.upload.count({ where: { id: first.uploadId } })).toBe(0);
+    await prisma.upload.delete({ where: { id: (again as { uploadId: string }).uploadId } });
+  });
+
   it('gives the same answer when a file is confirmed twice', async () => {
     const { key, url } = await sign();
     await fetch(url, { method: 'PUT', body: await pdf(3) });
