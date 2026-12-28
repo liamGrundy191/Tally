@@ -421,6 +421,6 @@ Until now, results were judged by eye on four tickets. Liam was wary of this ste
 ### 50. A cleanup that changes nothing
 
 - **Why now:** after months of features, the same small rules were written in several places and a few files had grown to do several jobs. The quiet weeks before the January trial were the time to tidy them.
-- **What changed:** repeated helpers became one each, the largest functions and web pages were split by job, comments that no longer matched the code were corrected, and unused prompts and a page nobody could reach were removed: about 900 fewer lines.
+- **What changed:** repeated helpers became one each, the largest functions and web pages were split by job, comments that no longer matched the code were corrected, and unused prompts and a page that nothing linked to were removed: about 200 fewer lines, mostly the prompts.
 - **Proving "no change":** besides the tests, the old and the new code ran side by side on the same input. Every scan of the test set was cut up identically, and two copies of a month, taken through reading, questions, corrections and removal, gave the same Excel cells and styles, PDFs, lists and history.
 - **Bugs found on the way were written down, not fixed here,** so that a change in behaviour is never hidden inside a tidy-up.
