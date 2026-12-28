@@ -160,10 +160,26 @@ describe.skipIf(!databaseUrl || !storageConfigured)('uploading scans (T1.3)', ()
     await set([1]); // the other pages were read, and their tickets deleted with their month
     expect(await upload('lost.pdf', data)).toMatchObject({ status: 'duplicate' });
     await set([0, 1, 2]);
+    // An image stored by a split that then failed goes too: nothing else would ever delete it.
+    const page = `pages/${first.uploadId}/0-0.jpg`;
+    await files.storage.put(page, PNG, 'image/jpeg');
     const again = await upload('lost.pdf', data);
+    expect(await files.keys()).not.toContain(page);
     expect(again).toMatchObject({ status: 'queued' });
     expect(await prisma.upload.count({ where: { id: first.uploadId } })).toBe(0);
-    await prisma.upload.delete({ where: { id: (again as { uploadId: string }).uploadId } });
+    // Also when the person first says that the new scan was added.
+    const { uploadId } = again as { uploadId: string };
+    await prisma.$transaction([
+      prisma.ticket.deleteMany({ where: { uploadId } }),
+      prisma.upload.update({
+        where: { id: uploadId },
+        data: { s3KeyOriginal: null, failedPages: [0, 1, 2] },
+      }),
+    ]);
+    expect((await owner.send('POST', `/api/progress/${uploadId}/rescanned`)).status).toBe(204);
+    const last = await upload('lost.pdf', data);
+    expect(last).toMatchObject({ status: 'queued' });
+    await prisma.upload.delete({ where: { id: (last as { uploadId: string }).uploadId } });
   });
 
   it('gives the same answer when a file is confirmed twice', async () => {
