@@ -23,7 +23,7 @@ import { CHECK_SUFFIX, prepareTicket } from '@tally/shared/imaging';
 import { createHash } from 'node:crypto';
 import { Prisma, PrismaClient } from '../generated/prisma/client.ts';
 import { monthOf } from '../months/months.service.ts';
-import { LONG, Organiser, lockMonth } from '../months/organiser.ts';
+import { LONG, Organiser, entriesOf, lockMonth } from '../months/organiser.ts';
 import { Storage } from '../storage.ts';
 import { ReadingConfig } from './config.ts';
 
@@ -66,10 +66,14 @@ export class Reader {
     speed: ReadSpeed,
   ) {
     const lists = await this.prisma.listEntry.findMany();
-    const placeOf = new Map<string, string>();
-    for (const l of lists.filter((l) => l.kind === 'workplace')) {
-      for (const s of [l.name, ...l.spellings]) placeOf.set(s, l.name);
-    }
+    const places = lists.filter((l) => l.kind === 'workplace');
+    const holding = entriesOf(places);
+    const spellings = [...new Set(places.flatMap((l) => [l.name, ...l.spellings]))];
+    // A spelling two places share belongs to neither (D78): a person says which place it is.
+    const placeOf = new Map(
+      spellings.flatMap((s) => (holding(s).length === 1 ? [[s, holding(s)[0]!.name]] : [])),
+    );
+    const sharedBy = (s: string) => (placeOf.has(s) ? [] : holding(s).map((l) => l.name));
     const nameEntries = lists.filter((l) => l.kind === 'name');
     const knownNames = nameEntries.flatMap((l) => [l.name, ...l.spellings]);
     // Every spelling of a listed worker gives the English name the Excel uses (5.2).
@@ -109,39 +113,55 @@ export class Reader {
           firstWaitMs: this.config.firstRetryWaitMs,
         }),
         new Map(tickets.map((t) => [t.id, t.readRound])),
+        knownNames,
       ),
       template: TEMPLATE_V1,
       settings: this.config.settings(),
-      knownWorkplaces: [...placeOf.keys()],
+      knownWorkplaces: spellings,
       placeOf,
       knownNames,
       concurrency: batch ? items.length : CONCURRENCY,
     });
     const boxes = await this.prisma.ticketBox.findMany({ include: { entries: true } });
-    const places = lists.filter((l) => l.kind === 'workplace');
     const onBox = (name: string, place: string) => boxesFor(boxes, places, name, place).length > 0;
     const again = new Set(tickets.filter((t) => t.readRound > 0).map((t) => t.id));
-    for (const r of reads) await this.save(r, placeOf, englishOf, onBox, again.has(r.id));
+    for (const r of reads) {
+      await this.save(r, placeOf, sharedBy, englishOf, onBox, again.has(r.id));
+    }
   }
 
   /**
    * Keeps every answer as it arrives, and gives back a kept answer instead of asking again, so a
    * job restarted after a crash pays for no reading twice (D43). A ticket sent to be read again
-   * starts a new round, which the kept answers of earlier rounds do not answer.
+   * starts a new round, which the kept answers of earlier rounds do not answer. A kept answer
+   * holds when the lists have changed since (D82): it is checked against the lists of now.
    */
-  private saved(extractor: TicketExtractor, rounds: ReadonlyMap<string, number>): TicketExtractor {
+  private saved(
+    extractor: TicketExtractor,
+    rounds: ReadonlyMap<string, number>,
+    listed: readonly string[],
+  ): TicketExtractor {
     return {
       extract: async (input, template, pass) => {
         const round = rounds.get(input.id) ?? 0;
-        const lists = [input.knownWorkplaces ?? [], input.knownNames ?? []];
+        // The second look (D28) adds names after the list's own; the first look adds none.
+        const added = (input.knownNames ?? []).slice(listed.length);
         const listsKey = createHash('sha256')
-          .update(JSON.stringify(round > 0 ? [...lists, round] : lists)) // round 0 keeps its old keys
+          .update(JSON.stringify([added, round]))
           .digest('hex');
         const where = { ticketId_pass_listsKey: { ticketId: input.id, pass, listsKey } };
         const kept = await this.prisma.reading.findUnique({ where });
         if (kept) {
+          const answer = kept.answer as unknown as ExtractionResult;
+          // An entry that has left the list since settles nothing: a person is asked.
+          const still = (match: string | null, list: readonly string[] = []) =>
+            match !== null && list.includes(match) ? match : null;
           return {
-            result: kept.answer as unknown as ExtractionResult,
+            result: {
+              ...answer,
+              workplaceMatch: still(answer.workplaceMatch, input.knownWorkplaces),
+              nameMatch: still(answer.nameMatch, input.knownNames),
+            },
             model: kept.model,
             promptVersion: kept.promptVersion,
             usage: { inputTokens: 0, outputTokens: 0 }, // already paid for
@@ -174,6 +194,7 @@ export class Reader {
   private async save(
     r: ReadTicket,
     placeOf: ReadonlyMap<string, string>,
+    sharedBy: (spelling: string) => string[],
     englishOf: ReadonlyMap<string, string>,
     onBox: (name: string, place: string) => boolean,
     readAgain: boolean,
@@ -184,6 +205,11 @@ export class Reader {
       : [{ code: 'EXTRACTION_ERROR', detail: { error: r.error } }];
     // Ids only: the reason is in the flag, which a reviewer sees (D59).
     if (!c) this.log.warn({ msg: 'ticket not read', ticketId: r.id });
+    const shared = c?.workplaceFromList ? sharedBy(c.fields.workplace!) : [];
+    if (shared.length > 1) {
+      const [match, ...alsoFits] = shared;
+      flags.push({ code: 'MATCH_AMBIGUOUS', field: 'workplace', detail: { match, alsoFits } });
+    }
     // 5.2: the name in English letters, for the worker's Excel row.
     const written = c?.fields.firstName ?? null;
     let workerName: string | null = null;

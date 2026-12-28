@@ -65,17 +65,23 @@ export async function placeNamer(db: Pick<Tx, 'listEntry'>) {
 
 type Entry = { id: string; name: string; spellings: string[] };
 
-/** The one list entry holding a spelling, or none (not on the list, or on two lines). */
-function entryOf(entries: Entry[]) {
+/** The list entries holding a spelling: none when it is not on the list, two when places share it. */
+export function entriesOf(entries: Entry[]) {
   const byKey = new Map<string, Entry[]>();
   for (const e of entries) {
     for (const key of new Set([e.name, ...e.spellings].map(normaliseName))) {
       byKey.set(key, [...(byKey.get(key) ?? []), e]);
     }
   }
+  return (written: string) => byKey.get(normaliseName(written)) ?? [];
+}
+
+/** The one list entry holding a spelling, or none (not on the list, or on two lines). */
+function entryOf(entries: Entry[]) {
+  const holding = entriesOf(entries);
   return (written: string) => {
-    const found = byKey.get(normaliseName(written));
-    return found?.length === 1 ? found[0] : undefined;
+    const found = holding(written);
+    return found.length === 1 ? found[0] : undefined;
   };
 }
 

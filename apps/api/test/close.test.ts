@@ -2,11 +2,13 @@
 // file storage, while another open month is untouched (6.1, 6.4). Names here are invented.
 import type { INestApplication } from '@nestjs/common';
 import { imageToJpeg, pdfToImages } from '@tally/shared/imaging';
+import ExcelJS from 'exceljs';
 import { PDFDocument } from 'pdf-lib';
 import { PgBoss } from 'pg-boss';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { DownloadKind, MonthStatus } from '../src/generated/prisma/client.ts';
 import { monthOf } from '../src/months/months.service.ts';
+import { lockMonth } from '../src/months/organiser.ts';
 import { Purger } from '../src/months/purge.ts';
 import { CHECK_MONTHS } from '../src/queue.ts';
 import { ReadingConfig } from '../src/reading/config.ts';
@@ -227,6 +229,12 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       res = await close(oct.monthId, 'October 2026');
       expect(res.status).toBe(409);
       await prisma.upload.update({ where: { id: u }, data: { s3KeyOriginal: null } });
+      // Pages never opened may hold October's hours too, until someone scans them again (D82).
+      await prisma.upload.update({ where: { id: u }, data: { failedPages: [1] } });
+      res = await close(oct.monthId, 'October 2026');
+      expect(res.status).toBe(409);
+      expect(res.body.message).toMatch(/^Some scanned pages could not be opened/);
+      await prisma.upload.update({ where: { id: u }, data: { failedPages: [] } });
       // A ticket dated in October that waits outside it for a person (6c).
       const outside = await ticket(u, null, null, 'Ben', {
         status: 'needs_review',
@@ -269,6 +277,27 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       expect(res.body.message).toBe(
         'You changed something after your last download. Download the files again first.',
       );
+      // A change half saved while the files are made: they wait for it, or it would be in neither
+      // file and older than both, and Close would delete its hours (D82).
+      const late = await ticket(u, oct.monthId, oct.groupId, 'Omer', {
+        status: 'needs_review',
+        shiftDate: new Date(Date.UTC(2026, 9, 6)),
+      });
+      let written!: () => void;
+      const halfSaved = new Promise<void>((r) => (written = r));
+      const change = prisma.$transaction(async (tx) => {
+        await lockMonth(tx, oct.monthId);
+        await tx.ticket.update({ where: { id: late.id }, data: { status: 'verified' } });
+        written();
+        await new Promise((r) => setTimeout(r, 1500));
+      });
+      await halfSaved;
+      const excel = await owner.download(`/api/months/${oct.monthId}/excel`);
+      await change;
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load(excel.bytes as never);
+      expect(book.getWorksheet('חוות אוקטובר')!.getColumn(1).values).toContain('Omer');
+      await prisma.ticket.delete({ where: { id: late.id } });
       await downloadBoth(oct.monthId);
       expect((await close(oct.monthId, ' october  2026 ')).status).toBe(202);
       const m = await prisma.month.findUniqueOrThrow({ where: { id: oct.monthId } });
@@ -529,6 +558,27 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       expect(await prisma.upload.count({ where: { id: u } })).toBe(1);
     });
 
+    it('deletes a removed ticket that is in no month 60 days after it was removed (Q22)', async () => {
+      const u = await upload('undated.pdf');
+      const undated = async (days: number, more: object) => {
+        const t = await ticket(u, null, null, 'Dov', { shiftDate: null, ...more });
+        const at = new Date(Date.now() - days * 24 * 3600_000);
+        await prisma.ticket.update({ where: { id: t.id }, data: { updatedAt: at } });
+        return t;
+      };
+      const removed = { status: 'excluded', excludedReason: 'removed', excludedById: ownerId };
+      const old = await undated(61, removed);
+      const recent = await undated(59, removed);
+      // Misread as a month Tally never had, so no month's end would ever delete it.
+      const odd = await undated(61, { ...removed, shiftDate: new Date(Date.UTC(2025, 2, 5)) });
+      const waiting = await undated(61, { status: 'needs_review' });
+      await purger.check();
+      expect(await prisma.ticket.count({ where: { id: { in: [old.id, odd.id] } } })).toBe(0);
+      expect(await files.keys()).not.toContain(old.s3KeyPage);
+      expect(await prisma.ticket.count({ where: { id: { in: [recent.id, waiting.id] } } })).toBe(2);
+      await prisma.upload.delete({ where: { id: u } });
+    });
+
     it('deletes an upload left with no tickets after a week, with its pages and history', async () => {
       const old = await upload('old-empty.pdf');
       const recent = await upload('recent-empty.pdf');
@@ -560,6 +610,21 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       await at(46);
       await purger.check();
       expect(await prisma.upload.count({ where: { id: refused } })).toBe(0);
+    });
+
+    it('keeps the notice of a file that was never split until a person settles it (D82)', async () => {
+      const lost = await upload('lost.pdf');
+      const at = (days: number) =>
+        prisma.upload.update({
+          where: { id: lost },
+          data: { failedPages: [0], createdAt: new Date(Date.now() - days * 24 * 3600_000) },
+        });
+      await at(46);
+      await purger.check();
+      expect(await prisma.upload.count({ where: { id: lost } })).toBe(1);
+      await prisma.upload.update({ where: { id: lost }, data: { failedPages: [] } });
+      await purger.check();
+      expect(await prisma.upload.count({ where: { id: lost } })).toBe(0);
     });
 
     it('deletes nothing early when only one of the two clocks says it is time', async () => {

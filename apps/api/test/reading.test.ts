@@ -4,12 +4,15 @@
 // worker against a throwaway database schema and storage bucket; never the real reader.
 import type { INestApplication } from '@nestjs/common';
 import type { UploadResult } from '@tally/shared';
+import { PgBoss } from 'pg-boss';
 import { FakeExtractor, type TicketExtractor } from '@tally/shared/extraction';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SLOTS_PER_PAGE } from '../src/uploads/splitter.ts';
 import { ReadingConfig } from '../src/reading/config.ts';
 import { createAdmin } from '../src/users/create-admin.ts';
-import { startWorker } from '../src/worker.ts';
+import { PrismaClient } from '../src/generated/prisma/client.ts';
+import { READ_UPLOAD } from '../src/queue.ts';
+import { resumeUploads, startWorker } from '../src/worker.ts';
 import { Browser } from './helpers/browser.ts';
 import { slipsPdf, withOtherTicket } from './helpers/slips.ts';
 import { testApp } from './helpers/test-app.ts';
@@ -39,6 +42,8 @@ describe.skipIf(!databaseUrl || !storageConfigured)('reading tickets (T1.4)', ()
   const script: Record<string, string[]> = {};
   /** Every answer the fake reader gave ("<ticket id>:A"): what would have been paid for. */
   const answered: string[] = [];
+  let slow = false;
+  let match: string | null = null; // the workplace-list entry both passes name
   let stopAfter: number | null = null; // the worker "dies" after this many answers
   const extractor: TicketExtractor = {
     async extract(input, template, pass) {
@@ -54,7 +59,8 @@ describe.skipIf(!databaseUrl || !storageConfigured)('reading tickets (T1.4)', ()
       }
       const answer = await fixtures.extract({ ...input, id: name }, template, pass);
       answered.push(`${input.id}:${pass}`);
-      return answer;
+      if (slow) await new Promise((r) => setTimeout(r, 1500));
+      return match ? { ...answer, result: { ...answer.result, workplaceMatch: match } } : answer;
     },
   };
   const speeds: string[] = []; // the speed each reading job asked for
@@ -250,6 +256,99 @@ describe.skipIf(!databaseUrl || !storageConfigured)('reading tickets (T1.4)', ()
     } finally {
       await prisma.listEntry.delete({ where: { id: other.id } });
     }
+  });
+
+  it('does not pick between two listed places that share a spelling (D82)', async () => {
+    const line = (name: string) => ({ kind: 'workplace' as const, name, spellings: ['סופר פארם'] });
+    await prisma.listEntry.createMany({ data: [line('סניף צפון'), line('סניף דרום')] });
+    match = 'סופר פארם';
+    try {
+      const [t] = await read('shared place.pdf', ['clean']);
+      expect(t).toMatchObject({ workplaceRaw: 'סופר פארם', status: 'needs_review' });
+      expect(codes(t!)).toEqual(['MATCH_AMBIGUOUS:workplace']);
+      const { match: one, alsoFits } = t!.flags[0]!.detail as { match: string; alsoFits: string[] };
+      expect([one, ...alsoFits].sort()).toEqual(['סניף דרום', 'סניף צפון']);
+    } finally {
+      match = null;
+      await prisma.listEntry.deleteMany({ where: { kind: 'workplace' } });
+    }
+  });
+
+  describe('a job started again, or gone (D82)', () => {
+    /** A read upload set back to waiting, with no job, and no kept answers unless asked. */
+    async function waiting(name: string, keepAnswers = false) {
+      const [t] = await read(name, ['clean']);
+      await prisma.flag.deleteMany({ where: { ticketId: t!.id } });
+      if (!keepAnswers) await prisma.reading.deleteMany({ where: { ticketId: t!.id } });
+      await prisma.ticket.update({
+        where: { id: t!.id },
+        data: { status: 'processing', monthId: null, workplaceGroupId: null },
+      });
+      answered.length = 0;
+      return t!;
+    }
+    const isRead = (id: string) =>
+      until(() => prisma.ticket.findFirst({ where: { id, status: { not: 'processing' } } }));
+
+    it('never reads one upload in two jobs at the same time, as after the laptop slept', async () => {
+      const t = await waiting('slept.pdf');
+      const boss = app.get(PgBoss);
+      slow = true;
+      try {
+        const ids = [
+          await boss.send(READ_UPLOAD, { uploadId: t.uploadId }),
+          await boss.send(READ_UPLOAD, { uploadId: t.uploadId }),
+        ];
+        await until(async () => {
+          const jobs = await boss.findJobs(READ_UPLOAD, { data: { uploadId: t.uploadId } });
+          return ids.every((id) => jobs.find((j) => j.id === id)?.state === 'completed');
+        });
+      } finally {
+        slow = false;
+      }
+      expect(answered.sort()).toEqual([`${t.id}:A`, `${t.id}:B`]);
+    });
+
+    it('does not pay again for kept answers when the lists changed since', async () => {
+      const t = await waiting('lists changed.pdf', true);
+      const added = await prisma.listEntry.create({ data: { kind: 'name', name: 'Omer' } });
+      try {
+        await resumeUploads(app.get(PrismaClient), app.get(PgBoss));
+        expect(await isRead(t.id)).toMatchObject({ status: 'verified', workerName: 'Yael' });
+        expect(answered).toEqual([]);
+      } finally {
+        await prisma.listEntry.delete({ where: { id: added.id } });
+      }
+    });
+
+    it('asks about a kept answer whose place has left the list since', async () => {
+      const place = { kind: 'workplace' as const, spellings: [] };
+      await prisma.listEntry.create({ data: { ...place, name: 'סופר פארם' } });
+      match = 'סופר פארם';
+      try {
+        const t = await waiting('place gone.pdf', true);
+        await prisma.listEntry.deleteMany({ where: { kind: 'workplace' } });
+        await prisma.listEntry.create({ data: { ...place, name: 'חוות גולן' } });
+        await resumeUploads(app.get(PrismaClient), app.get(PgBoss));
+        expect(await isRead(t.id)).toMatchObject({ status: 'needs_review' });
+        const flags = await prisma.flag.findMany({ where: { ticketId: t.id } });
+        expect(codes({ flags })).toEqual(['WORKPLACE_NOT_ON_LIST:workplace']);
+        expect(answered).toEqual([]);
+      } finally {
+        match = null;
+        await prisma.listEntry.deleteMany({ where: { kind: 'workplace' } });
+      }
+    });
+
+    it('takes up an upload whose job is gone, and leaves one whose job is alive', async () => {
+      const t = await waiting('stuck.pdf');
+      const boss = app.get(PgBoss);
+      await resumeUploads(app.get(PrismaClient), boss);
+      await resumeUploads(app.get(PrismaClient), boss); // the job just queued is alive
+      await isRead(t.id);
+      const jobs = await boss.findJobs(READ_UPLOAD, { data: { uploadId: t.uploadId } });
+      expect(jobs).toHaveLength(2); // the first reading's, and one more
+    });
   });
 
   it('reads in batch mode the same way', async () => {

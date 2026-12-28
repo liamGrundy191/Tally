@@ -13,6 +13,8 @@ export const READ_UPLOAD = 'read-upload';
 export const PURGE_MONTH = 'purge-month';
 /** Every night: months 60 days past their last day, purges left halfway, stray removed tickets. */
 export const CHECK_MONTHS = 'check-months';
+/** Every hour: uploads whose job is gone are taken up again (D82). */
+export const CHECK_UPLOADS = 'check-uploads';
 
 /** Retries after the first attempt: 5 attempts in all (section 10). */
 export const RETRY_LIMIT = 4;
@@ -46,9 +48,7 @@ export async function startQueue(boss: PgBoss) {
     expireInSeconds: 30 * 60,
     deleteAfterSeconds: day,
   });
-  await boss.createQueue(CHECK_MONTHS, {
-    ...retries,
-    policy: 'exclusive',
-    deleteAfterSeconds: day,
-  });
+  for (const check of [CHECK_MONTHS, CHECK_UPLOADS]) {
+    await boss.createQueue(check, { ...retries, policy: 'exclusive', deleteAfterSeconds: day });
+  }
 }

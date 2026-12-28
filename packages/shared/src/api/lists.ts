@@ -78,16 +78,19 @@ export function onBoxList(
 ): boolean {
   const n = normaliseName(name);
   if (n === '' || normaliseName(place) === '') return false;
+  // A spelling two places share may be either of them: it counts for both, so a person is asked.
   const canon = (p: string) => {
     const key = normaliseName(p);
-    const entry = workplaces.find((w) =>
+    const entries = workplaces.filter((w) =>
       [w.name, ...w.spellings].some((s) => normaliseName(s) === key),
     );
-    return entry ? normaliseName(entry.name) : key;
+    return entries.length > 0 ? entries.map((w) => normaliseName(w.name)) : [key];
   };
   const here = canon(place);
   return list.some(
-    (e) => normaliseName(e.name) === n && e.spellings.some((p) => canon(p) === here),
+    (e) =>
+      normaliseName(e.name) === n &&
+      e.spellings.some((p) => canon(p).some((name) => here.includes(name))),
   );
 }
 

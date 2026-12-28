@@ -7,6 +7,7 @@ import { toSuccess } from './anthropic.ts';
 import { AnthropicBatchExtractor } from './batch.ts';
 import { type ExtractionInput, type ExtractionPass, loadPrompt } from './extractor.ts';
 import { readBatch } from './pipeline.ts';
+import { withRetries } from './retry.ts';
 
 const settings = { today: '2026-11-18', minShiftHours: 2, maxShiftHours: 16, maxDateAgeDays: 45 };
 const good: RawTicketValues = {
@@ -49,7 +50,7 @@ function whoIs(params: Params): { ticket: string; pass: ExtractionPass } {
 type Reply =
   | { type: 'answer'; json: unknown; stop?: Anthropic.Message['stop_reason'] }
   | { type: 'text'; text: string }
-  | { type: 'errored' }
+  | { type: 'errored'; error?: string }
   | { type: 'expired' };
 
 /** A stand-in batches API: answers each request with `reply`, results in reverse order. */
@@ -94,7 +95,14 @@ function stubClient(reply: (who: { ticket: string; pass: ExtractionPass }) => Re
             for (const r of [...requests].reverse()) {
               const rep = reply(whoIs(r.params));
               if (rep.type === 'errored' || rep.type === 'expired') {
-                yield { custom_id: r.custom_id, result: { type: rep.type } };
+                const error = {
+                  type: (rep.type === 'errored' && rep.error) || 'api_error',
+                  message: 'from the API',
+                };
+                yield {
+                  custom_id: r.custom_id,
+                  result: { type: rep.type, error: { type: 'error', error } },
+                };
                 continue;
               }
               const text = rep.type === 'answer' ? JSON.stringify(rep.json) : rep.text;
@@ -194,6 +202,19 @@ describe('batch mode', () => {
       );
       expect(reads.map((r) => r.status)).toEqual(['rejected', 'fulfilled', 'fulfilled']);
       expect(stub.created[0]).toHaveLength(2);
+    });
+
+    it('sends no batch when the warm-up is refused for want of credit (D82)', async () => {
+      const stub = stubClient(() => ({ type: 'answer', json: answer() }));
+      (stub.client.messages as { create: unknown }).create = async () => {
+        throw Object.assign(new Error('Your credit balance is too low'), { status: 400 });
+      };
+      const x = new AnthropicBatchExtractor({ ...fast, client: stub.client });
+      const reads = await Promise.allSettled(
+        ['t1', 't2', 't3'].map((id) => x.extract(input(id), TEMPLATE_V1, 'A')),
+      );
+      expect(reads.map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected']);
+      expect(stub.created).toHaveLength(0);
     });
 
     it('sends no batch after reading was stopped during the warm-up', async () => {
@@ -327,6 +348,17 @@ describe('batch mode', () => {
     ]);
   });
 
+  it('says why a request inside a batch was refused, so a billing problem stops the reading (D82)', async () => {
+    const status = async (error: string) => {
+      const stub = stubClient(() => ({ type: 'errored', error }));
+      const x = new AnthropicBatchExtractor({ ...fast, client: stub.client });
+      return x.extract(input('t1'), TEMPLATE_V1, 'A').catch((e: { status?: number }) => e.status);
+    };
+    expect(await status('billing_error')).toBe(402);
+    expect(await status('overloaded_error')).toBe(529);
+    expect(await status('api_error')).toBeUndefined(); // this ticket's own failure
+  });
+
   it('fails a request whose result never came back, instead of waiting forever', async () => {
     const stub = stubClient(() => ({ type: 'answer', json: answer() }));
     const results = stub.client.messages.batches.results.bind(stub.client.messages.batches);
@@ -352,6 +384,48 @@ describe('batch mode', () => {
     }) as never;
     const x = new AnthropicBatchExtractor({ ...fast, client: stub.client });
     await expect(x.extract(input('t1'), TEMPLATE_V1, 'A')).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('keeps waiting for a batch already sent while the internet is down (D82)', async () => {
+    const stub = stubClient(() => ({ type: 'answer', json: answer() }));
+    const batches = stub.client.messages.batches;
+    const { retrieve, results } = batches;
+    let down = 8; // longer than withRetries would try
+    batches.retrieve = (async (id: string) => {
+      if (down-- > 0) throw new Error('Connection error.');
+      return retrieve(id);
+    }) as never;
+    let cut = true;
+    batches.results = (async (id: string) => {
+      const all = await results(id);
+      return (async function* () {
+        for await (const r of all) {
+          yield r;
+          if (cut) {
+            cut = false;
+            throw new Error('terminated'); // the download stops after the first result
+          }
+        }
+      })();
+    }) as never;
+    const x = withRetries(new AnthropicBatchExtractor({ ...fast, client: stub.client }), {
+      firstWaitMs: 1,
+    });
+    const reads = await Promise.all([
+      x.extract(input('t1'), TEMPLATE_V1, 'A'),
+      x.extract(input('t2'), TEMPLATE_V1, 'A'),
+    ]);
+    expect(reads).toHaveLength(2);
+    expect(stub.created).toHaveLength(1); // sent, and paid for, once
+  });
+
+  it('gives up a batch the server no longer knows', async () => {
+    const stub = stubClient(() => ({ type: 'answer', json: answer() }));
+    stub.client.messages.batches.retrieve = (async () => {
+      throw Object.assign(new Error('not found'), { status: 404 });
+    }) as never;
+    const x = new AnthropicBatchExtractor({ ...fast, client: stub.client });
+    await expect(x.extract(input('t1'), TEMPLATE_V1, 'A')).rejects.toMatchObject({ status: 404 });
   });
 
   it('can cancel a batch that is still running', async () => {

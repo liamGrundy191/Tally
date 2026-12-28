@@ -227,3 +227,21 @@ Options: A) In Liam's name, paid with the agency's card. The reading key sits in
 Recommendation: A.
 
 Answer (Liam): A (2026-11-24).
+
+## Q21 · D81 · May the code for old uploads go? · open
+
+Context: Some code finishes an upload split before D71 or sent as "another ticket" before D76. It is of no use once the home laptop holds no such upload waiting to be split.
+
+Options: A) Check on the laptop that no upload is still being prepared, then remove the code and the unused column (a database change). B) Leave it.
+
+Recommendation: A, with the next update that changes the database anyway.
+
+## Q22 · D82 · When is a removed ticket with no date deleted? · answered
+
+Context: A removed ticket is deleted with its month. One removed without a date (a blank page, an unreadable slip) belongs to no month, so its scan is never deleted, although nothing should be kept after a month is closed.
+
+Options: A) Delete it 60 days after it was removed, as a month is deleted 60 days after its last day. B) Delete it when the next month closes. C) Keep it.
+
+Recommendation: A: it can no longer belong to an open month by then.
+
+Answer (Liam): as recommended, A (2026-12-28).

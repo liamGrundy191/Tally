@@ -1,3 +1,4 @@
+import Anthropic from '@anthropic-ai/sdk';
 import { describe, expect, it } from 'vitest';
 import type { ExtractionResult, FieldKey, Flag, RawTicketValues } from '../rules/schemas.ts';
 import { TEMPLATE_V1 } from '../templates/v1.ts';
@@ -147,6 +148,51 @@ describe('reading a batch', () => {
     const refused = Object.assign(new Error('401'), { status: 401 });
     const x = new ScriptedExtractor({ 't1:A': [refused] });
     await expect(run(x, [item('t1')])).rejects.toThrow('401');
+  });
+
+  it('stops the whole batch when there is no credit left, but not for one bad request (D82)', async () => {
+    const error = (message: string) => Object.assign(new Error(message), { status: 400 });
+    const broke = new ScriptedExtractor({
+      't1:A': [error('400 Your credit balance is too low to access the Anthropic API.')],
+    });
+    await expect(run(broke, [item('t1')])).rejects.toThrow('credit balance');
+    const bad = new ScriptedExtractor({ 't1:A': [error('400 image: could not process')] });
+    const [t] = await run(bad, [item('t1')]);
+    expect(t!.error).toMatch(/could not process/);
+  });
+
+  it('stops the whole batch while the service cannot be reached or a limit is spent (D82)', async () => {
+    const http = (status: number, message = 'x') => Object.assign(new Error(message), { status });
+    for (const e of [
+      new Anthropic.APIConnectionError({ message: 'offline' }),
+      http(429),
+      http(529),
+      http(400, 'You have reached your specified API usage limits.'),
+    ]) {
+      const x = new ScriptedExtractor({ 't1:A': [e], 't1:B': [answer()] });
+      await expect(run(x, [item('t1')])).rejects.toBe(e);
+    }
+  });
+
+  it('starts no more tickets once stopped, and ends only when those under way have (D82)', async () => {
+    let underWay = 0;
+    const started = new Set<string>();
+    const x = {
+      async extract(input: ExtractionInput) {
+        started.add(input.id);
+        if (input.id === 't1') throw Object.assign(new Error('refused'), { status: 401 });
+        underWay++;
+        await new Promise((r) => setTimeout(r, 20));
+        underWay--;
+        throw new Error('unreadable');
+      },
+    } as TicketExtractor;
+    const all = ['t1', 't2', 't3', 't4'].map((id) => item(id));
+    await expect(
+      readBatch(all, { extractor: x, template: TEMPLATE_V1, settings, concurrency: 2 }),
+    ).rejects.toThrow('refused');
+    expect(underWay).toBe(0);
+    expect([...started]).toEqual(['t1', 't2']);
   });
 
   it('adds the image flags to the ticket', async () => {

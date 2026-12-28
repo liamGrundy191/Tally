@@ -14,6 +14,10 @@ import {
   buildRequest,
   withCache,
 } from './extractor.ts';
+import { isPermanent, stopsReading } from './retry.ts';
+
+/** Failed tries in a row before a sent batch is given up: a day of them, at the usual 30 seconds. */
+const MAX_FAILED_POLLS = 2880;
 
 /**
  * Requests sharing their start (the same pass and lists) are cached when at least this many are in
@@ -21,6 +25,17 @@ import {
  * pays from the second hit on.
  */
 export const MIN_SHARED_FOR_CACHE = 3;
+
+/** Errors inside a batch come without the HTTP status the same error has in a direct call. */
+const STATUS: Partial<Record<string, number>> = {
+  invalid_request_error: 400,
+  authentication_error: 401,
+  billing_error: 402,
+  permission_error: 403,
+  not_found_error: 404,
+  rate_limit_error: 429,
+  overloaded_error: 529,
+};
 
 interface Pending {
   id: string;
@@ -124,12 +139,16 @@ export class AnthropicBatchExtractor implements TicketExtractor {
       for (const p of shared) p.params = withCache(p.params, '1h');
       first.push(shared[0]!);
     }
-    await Promise.all(first.map((p) => this.now(p)));
-    await this.run(group.filter((p) => !first.includes(p)));
+    const errors = await Promise.all(first.map((p) => this.now(p)));
+    const rest = group.filter((p) => !first.includes(p));
+    // What refused these refuses the rest too: a batch sent now could be paid for with nobody waiting.
+    const refused = errors.find(stopsReading);
+    if (refused) for (const p of rest) p.reject(refused);
+    else await this.run(rest);
   }
 
-  /** One request read straight away, at the full price; its answer is used like any other. */
-  private async now(p: Pending): Promise<void> {
+  /** One request read straight away, at the full price; its answer is used like any other. Returns its error. */
+  private async now(p: Pending): Promise<unknown> {
     try {
       const message = await this.client.messages.create(
         p.params as Anthropic.MessageCreateParamsNonStreaming,
@@ -137,6 +156,22 @@ export class AnthropicBatchExtractor implements TicketExtractor {
       p.resolve(toSuccess(message, parseAnswer(message), p.input));
     } catch (error) {
       p.reject(error); // an API error is retried by the caller; a bad answer is a failed attempt
+      return error;
+    }
+  }
+
+  /**
+   * Asks again until it is answered. The batch is already sent and paid for, so an internet outage
+   * or a laptop waking from sleep must not drop it and send a new one.
+   */
+  private async patiently<T>(ask: () => Promise<T>): Promise<T> {
+    for (let failed = 1; ; failed++) {
+      try {
+        return await ask();
+      } catch (error) {
+        if (isPermanent(error) || this.cancelled || failed >= MAX_FAILED_POLLS) throw error;
+        await new Promise((r) => setTimeout(r, this.pollMs));
+      }
     }
   }
 
@@ -157,7 +192,7 @@ export class AnthropicBatchExtractor implements TicketExtractor {
       let status = batch;
       while (status.processing_status !== 'ended') {
         await new Promise((r) => setTimeout(r, this.pollMs));
-        status = await this.client.messages.batches.retrieve(batch.id);
+        status = await this.patiently(() => this.client.messages.batches.retrieve(batch.id));
         const c = status.request_counts;
         const done = c.succeeded + c.errored + c.canceled + c.expired;
         this.onStatus?.({ batchId: batch.id, requests: group.length, done, state: 'waiting' });
@@ -169,21 +204,30 @@ export class AnthropicBatchExtractor implements TicketExtractor {
         done: group.length,
         state: 'ended',
       });
-      for await (const item of await this.client.messages.batches.results(batch.id)) {
-        const p = byId.get(item.custom_id);
-        if (!p) continue;
-        byId.delete(item.custom_id);
-        const r = item.result;
-        if (r.type !== 'succeeded') {
-          p.reject(new ExtractionError('invalid_output', `The batch request ${r.type}.`));
-          continue;
+      // A download cut off half way starts again; results already handed out are skipped.
+      await this.patiently(async () => {
+        for await (const item of await this.client.messages.batches.results(batch.id)) {
+          const p = byId.get(item.custom_id);
+          if (!p) continue;
+          byId.delete(item.custom_id);
+          const r = item.result;
+          if (r.type === 'errored') {
+            const { type, message } = r.error.error;
+            const error = new ExtractionError('invalid_output', `The batch request: ${message}`);
+            p.reject(Object.assign(error, { status: STATUS[type] }));
+            continue;
+          }
+          if (r.type !== 'succeeded') {
+            p.reject(new ExtractionError('invalid_output', `The batch request ${r.type}.`));
+            continue;
+          }
+          try {
+            p.resolve(toSuccess(r.message, parseAnswer(r.message), p.input));
+          } catch (error) {
+            p.reject(error);
+          }
         }
-        try {
-          p.resolve(toSuccess(r.message, parseAnswer(r.message), p.input));
-        } catch (error) {
-          p.reject(error);
-        }
-      }
+      });
     } catch (error) {
       for (const p of byId.values()) p.reject(error); // e.g. the key was refused: the caller decides
       return;

@@ -65,24 +65,25 @@ export class Splitter {
     const mixed: number[] = [];
     // shortcut: a page done in an earlier attempt keeps -1; fine for a rough note (D77).
     const ink: number[] = Array<number>(pages).fill(-1);
-    let replaced = false;
+    let unusable = false;
 
     if (done.size < pages) {
       const dir = await mkdtemp(join(tmpdir(), 'tally-split-'));
       try {
         const file = await this.storage.get(original);
-        if (!file) throw new Error(`The file of upload ${uploadId} is missing from storage.`);
         const path = join(dir, 'file');
         // Only the file that passed the checks at upload is split (section 4): its signed upload
         // link works for a few minutes, so another file could have been put in its place.
-        replaced = file.size > MAX_UPLOAD_BYTES;
-        if (replaced) file.body.destroy();
-        else replaced = (await saveTo(file.body, path)) !== upload.sha256;
-        if (replaced) this.log.warn(`Upload ${uploadId}: the file changed after it was checked.`);
+        // One gone from storage (kept 2 days, section 12) can never be split: it must be scanned
+        // again, and an upload left waiting for it would keep every month from closing.
+        unusable = !file || file.size > MAX_UPLOAD_BYTES;
+        if (unusable) file?.body.destroy();
+        else unusable = (await saveTo(file!.body, path)) !== upload.sha256;
+        if (unusable) this.log.warn(`Upload ${uploadId}: the file changed or is gone.`);
         for (let page = 0; page < pages; page++) {
           if (done.has(page)) continue;
           // Out of time: the rest wait for the next attempt (pages done are kept), or fail.
-          if (replaced || Date.now() >= stopAt) {
+          if (unusable || Date.now() >= stopAt) {
             failed.push(page);
             continue;
           }
@@ -133,8 +134,8 @@ export class Splitter {
         await rm(dir, { recursive: true, force: true });
       }
     }
-    // A replaced file is not tried again: it would fail the same way.
-    if (failed.length > 0 && !lastAttempt && !replaced) {
+    // A replaced or missing file is not tried again: it would fail the same way.
+    if (failed.length > 0 && !lastAttempt && !unusable) {
       throw new Error(`Upload ${uploadId}: ${failed.length} page(s) failed; trying again.`);
     }
     await this.prisma.$transaction(async (tx) => {

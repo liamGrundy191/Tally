@@ -13,6 +13,7 @@ import {
 } from '../rules/ticket.ts';
 import type { TicketTemplate } from '../templates/v1.ts';
 import type { ExtractionInput, ExtractionPass, TicketExtractor, Usage } from './extractor.ts';
+import { stopsReading } from './retry.ts';
 
 export interface BatchItem {
   /** The prepared ticket; lists are taken from the batch options. */
@@ -49,8 +50,6 @@ export interface BatchOptions {
   onTicketDone?: (done: number, total: number) => void;
 }
 
-/** A refused API key fails every call, so it stops the whole batch instead of every ticket. */
-const isAuthError = (e: unknown) => (e as { status?: number } | null)?.status === 401;
 const message = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 
 export async function readBatch(items: readonly BatchItem[], opts: BatchOptions) {
@@ -85,7 +84,7 @@ export async function readBatch(items: readonly BatchItem[], opts: BatchOptions)
     try {
       if (opts.canSpend && !opts.canSpend()) throw new Error('not read: spending cap reached');
       // Both passes at once: faster, and in batch mode a whole round becomes one batch.
-      const [a, b] = await Promise.all([read(full, 'A'), read(full, 'B')]);
+      const [a, b] = await both(read(full, 'A'), read(full, 'B'));
       out.reads = { A: a, B: b };
       out.checked = checkExtraction(a, b, opts.settings, lists);
       // Also when the total was accepted from the times (D30): a third read may see another total.
@@ -97,11 +96,11 @@ export async function readBatch(items: readonly BatchItem[], opts: BatchOptions)
           out.checked = checkExtraction(a, b, opts.settings, { ...lists, thirdRead: c });
         } catch (e) {
           // Pass C only improves suggestions; without it the ticket is still fully checked.
-          if (isAuthError(e)) throw e;
+          if (stopsReading(e)) throw e;
         }
       }
     } catch (e) {
-      if (isAuthError(e)) throw e;
+      if (stopsReading(e)) throw e;
       out.checked = null;
       out.error = message(e);
     }
@@ -123,7 +122,7 @@ export async function readBatch(items: readonly BatchItem[], opts: BatchOptions)
     const names = [...knownNames, ...candidates];
     const input = { ...items[i]!.input, knownWorkplaces, knownNames: names };
     try {
-      const [a2, b2] = await Promise.all([read(input, 'A'), read(input, 'B')]);
+      const [a2, b2] = await both(read(input, 'A'), read(input, 'B'));
       const retry = checkExtraction(a2, b2, opts.settings, {
         knownWorkplaces,
         knownNames: names,
@@ -132,7 +131,7 @@ export async function readBatch(items: readonly BatchItem[], opts: BatchOptions)
       t.checked = withRetriedName(t.checked, retry);
       t.secondLook = { candidates, settled: retry.nameFromList };
     } catch (e) {
-      if (isAuthError(e)) throw e;
+      if (stopsReading(e)) throw e;
       t.secondLook = { candidates, settled: false }; // the first reading stands
     }
   });
@@ -144,7 +143,22 @@ export async function readBatch(items: readonly BatchItem[], opts: BatchOptions)
   return tickets;
 }
 
-/** Runs `fn` over `items` with at most `limit` running at once; results keep their order. */
+/**
+ * Both reads, once both have ended: one left running could still be paid for after the job has
+ * stopped. An error that stops the reading wins over one about this ticket.
+ */
+async function both<T>(a: Promise<T>, b: Promise<T>): Promise<[T, T]> {
+  const errors = (await Promise.allSettled([a, b])).flatMap((r) =>
+    r.status === 'rejected' ? [r.reason as unknown] : [],
+  );
+  if (errors.length > 0) throw errors.find(stopsReading) ?? errors[0];
+  return [await a, await b];
+}
+
+/**
+ * Runs `fn` over `items` with at most `limit` running at once; results keep their order. After a
+ * failure no more are started, and it is thrown once those under way have ended.
+ */
 async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,
@@ -152,12 +166,21 @@ async function mapLimit<T, R>(
 ): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
+  let failed = false;
   const worker = async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const i = next++;
-      out[i] = await fn(items[i]!, i);
+      try {
+        out[i] = await fn(items[i]!, i);
+      } catch (e) {
+        failed = true;
+        throw e;
+      }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  const ended = await Promise.allSettled(
+    Array.from({ length: Math.min(limit, items.length) }, worker),
+  );
+  for (const r of ended) if (r.status === 'rejected') throw r.reason;
   return out;
 }

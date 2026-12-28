@@ -43,6 +43,26 @@ const queued = (key: string, u: Upload): UploadResult => ({
   pages: u.pageCount!,
 });
 
+/**
+ * Deletes an upload of which not one page was ever opened (gone from storage before it was split,
+ * D82): while it is held, the same file counts as already uploaded and could never be read.
+ */
+export async function dropUnopened(
+  tx: Prisma.TransactionClient,
+  storage: Storage,
+  which: { id: string } | { sha256: string },
+): Promise<boolean> {
+  const lost = await tx.upload.findUnique({
+    where: { ...which, s3KeyOriginal: null, tickets: { none: {} } },
+  });
+  if (!lost || lost.failedPages.length !== lost.pageCount) return false;
+  // A split that failed half way can have stored an image that no ticket names.
+  await storage.removePrefix(`pages/${lost.id}/`);
+  await tx.auditEntry.deleteMany({ where: { entity: 'Upload', entityId: lost.id } });
+  await tx.upload.deleteMany({ where: { id: lost.id } });
+  return true;
+}
+
 @Injectable()
 export class UploadsService {
   constructor(
@@ -102,6 +122,7 @@ export class UploadsService {
       }
       try {
         const upload = await this.prisma.$transaction(async (tx) => {
+          await dropUnopened(tx, this.storage, { sha256 }); // this copy takes its place
           const upload = await tx.upload.create({
             data: {
               id,

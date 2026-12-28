@@ -88,6 +88,13 @@ export class Purger {
           'Some tickets are still being read. Try again when reading has finished.',
         );
       }
+      // Pages never opened have no ticket either (D82), until a person says they were scanned again.
+      if ((await tx.upload.count({ where: { failedPages: { isEmpty: false } } })) > 0) {
+        throw new ConflictException(
+          'Some scanned pages could not be opened, and may hold hours of this month. In Add ' +
+            'tickets, add a new scan of them and press "I added the new scan".',
+        );
+      }
       // Dated in this month but outside it, until a person settles the date or a doubt (6c).
       const outside = await tx.ticket.count({
         where: {
@@ -294,7 +301,8 @@ export class Purger {
     }
     await this.deleteStrays();
     // An upload left with no tickets (all removed or read again elsewhere): kept a week, then gone.
-    // One whose pages were refused (D77) keeps its notice longer: it is all that says to rescan.
+    // One with pages refused (D77) keeps its notice longer: it is all that says to rescan. One with
+    // pages never opened keeps it until a person settles it, as no month closes before that (D82).
     const ago = (days: number) => new Date(Date.now() - days * 24 * 3600_000);
     const empty = await this.prisma.upload.findMany({
       where: {
@@ -304,6 +312,8 @@ export class Purger {
           { createdAt: { lt: ago(7) }, mixedPages: { isEmpty: true } },
           { createdAt: { lt: ago(45) } },
         ],
+        // Null on an upload from before the column (it has no default).
+        AND: { OR: [{ failedPages: { isEmpty: true } }, { failedPages: { equals: null } }] },
       },
       select: { id: true },
     });
@@ -327,8 +337,8 @@ export class Purger {
 
   /**
    * A removed ticket dated in a month already closed belongs to no month (6.1.7), and nothing else
-   * would ever delete it. Only those go: one removed while waiting for a date may still be dated in
-   * an open month, and stays until that month closes.
+   * would ever delete it. Any other in no month, such as a blank page or a misread date, goes 60
+   * days after it was removed (Q22): it is in no file, and a removed ticket never comes back.
    */
   private async deleteStrays() {
     const closed = await this.prisma.month.findMany({ where: { status: 'closed' } });
@@ -337,6 +347,8 @@ export class Purger {
       status: 'excluded' as const,
       OR: [
         { flags: { some: { code: 'MONTH_CLOSED' } } },
+        // Nothing changes a removed ticket, so its last change is the removal.
+        { updatedAt: { lt: new Date(Date.now() - 60 * 24 * 3600_000) } },
         ...closed.map((m) => ({
           shiftDate: {
             gte: new Date(Date.UTC(m.year, m.month - 1, 1)),

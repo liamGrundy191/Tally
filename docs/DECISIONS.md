@@ -844,3 +844,18 @@ A cleanup with no change in behaviour, before the January trial. Two things went
 - **The web app's `/template` page**, which nothing linked to. The ticket PDF is still printed from the app and by `pnpm ticket:pdf`.
 
 Left in place: the code that finishes an upload split before D71 or sent as "another ticket" before D76, until someone has checked that the home laptop holds no such upload.
+
+## D82 · Bugs found after the cleanup, and their fixes
+
+A bug hunt over the code after D81. Each fix has a test that fails on the old code.
+
+- **A download waits for a change being saved.** The Excel or the PDFs, made while a ticket was half saved, could miss that ticket while its change looked older than the download; Close then accepted the month and deleted those hours. A download's time is now taken while no change to the month is under way.
+- **A batch already sent is never dropped for a lost connection.** One failed question about it, or a results download cut off, sent (and paid for) a second batch, and an outage of about 40 seconds marked every ticket "type it in". Tally now keeps asking about the same batch, for up to a day of failed tries. D43's "paid twice" remains for a worker that stops in the middle of a batch, and for a connection lost in the moment a batch is being sent.
+- **One job at a time per upload.** After the laptop sleeps, the queue takes a reading job for dead and starts it again while the first is still running: both read, and both were paid. The second now waits and finds the work done.
+- **What fails every ticket alike stops the reading, not the tickets:** no internet, no credit, a spending or rate limit, an overloaded service, a missing permission or model, as a refused key already did. The tickets wait to be read instead of all going to a person to type in. No new reading starts after such an error, and the job ends only when those under way have.
+- **An upload whose job is gone is taken up again**, every hour and when the worker starts. Before, its tickets waited forever and no month could close. Kept answers are not paid for again, also when a name or place was added to the lists in between: they are checked against the lists of now, and a match that has left the list settles nothing. After adding credit, reading goes on by itself within the hour.
+- **A file gone from storage before it was split** is reported as pages to scan again. It would have waited forever, with the same effect on closing. The notice stays until a person settles it, and the same file can be uploaded again. No month closes while pages could not be opened: their hours may be in it. Pressing "I added the new scan" settles it.
+- **A removed ticket in no month is deleted 60 days after it was removed** (Q22), with its scan: one with no date, or with a date misread as a month Tally never had. Nothing deleted it before.
+- **A place spelling on two list lines is asked about** when a ticket is read ("Is this X or Y?"), where the last line used to win silently; D78 already treated it so elsewhere. For ticket boxes such a spelling counts for both places, so a person sees the box ticked and decides, where only the first line counted before.
+
+Known and left: several sleeps during one batch can hold up other uploads until it ends; a ticket sent to be read again whose job was lost is read at its upload's speed; a download made in the instant a box is renamed can carry the old heading. A ticket that always times out would keep its upload waiting. `pnpm poc`, which does not retry, now loses its run to a lost connection. None loses hours. Update Tally when nothing is being read: a half-read upload is paid for once more, as kept answers are now looked up differently.
