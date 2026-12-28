@@ -236,10 +236,12 @@ Options: A) Check on the laptop that no upload is still being prepared, then rem
 
 Recommendation: A, with the next update that changes the database anyway.
 
-## Q22 · D82 · When is a removed ticket with no date deleted? · open
+## Q22 · D82 · When is a removed ticket with no date deleted? · answered
 
 Context: A removed ticket is deleted with its month. One removed without a date (a blank page, an unreadable slip) belongs to no month, so its scan is never deleted, although nothing should be kept after a month is closed.
 
 Options: A) Delete it 60 days after it was removed, as a month is deleted 60 days after its last day. B) Delete it when the next month closes. C) Keep it.
 
 Recommendation: A: it can no longer belong to an open month by then.
+
+Answer (Liam): as recommended, A (2026-12-28).

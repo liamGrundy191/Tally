@@ -88,6 +88,13 @@ export class Purger {
           'Some tickets are still being read. Try again when reading has finished.',
         );
       }
+      // Pages never opened have no ticket either (D82), until a person says they were scanned again.
+      if ((await tx.upload.count({ where: { failedPages: { isEmpty: false } } })) > 0) {
+        throw new ConflictException(
+          'Some scanned pages could not be opened, and may hold hours of this month. In Add ' +
+            'tickets, add a new scan of them and press "I added the new scan".',
+        );
+      }
       // Dated in this month but outside it, until a person settles the date or a doubt (6c).
       const outside = await tx.ticket.count({
         where: {
@@ -333,8 +340,8 @@ export class Purger {
 
   /**
    * A removed ticket dated in a month already closed belongs to no month (6.1.7), and nothing else
-   * would ever delete it. Only those go: one removed while waiting for a date may still be dated in
-   * an open month, and stays until that month closes.
+   * would ever delete it. One removed with no date, such as a blank page, goes 60 days later, as a
+   * month does (Q22). One dated in an open month stays until that month closes.
    */
   private async deleteStrays() {
     const closed = await this.prisma.month.findMany({ where: { status: 'closed' } });
@@ -343,6 +350,8 @@ export class Purger {
       status: 'excluded' as const,
       OR: [
         { flags: { some: { code: 'MONTH_CLOSED' } } },
+        // Nothing changes a removed ticket, so its last change is the removal.
+        { shiftDate: null, updatedAt: { lt: new Date(Date.now() - 60 * 24 * 3600_000) } },
         ...closed.map((m) => ({
           shiftDate: {
             gte: new Date(Date.UTC(m.year, m.month - 1, 1)),

@@ -229,6 +229,12 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       res = await close(oct.monthId, 'October 2026');
       expect(res.status).toBe(409);
       await prisma.upload.update({ where: { id: u }, data: { s3KeyOriginal: null } });
+      // Pages never opened may hold October's hours too, until someone scans them again (D82).
+      await prisma.upload.update({ where: { id: u }, data: { failedPages: [1] } });
+      res = await close(oct.monthId, 'October 2026');
+      expect(res.status).toBe(409);
+      expect(res.body.message).toMatch(/^Some scanned pages could not be opened/);
+      await prisma.upload.update({ where: { id: u }, data: { failedPages: [] } });
       // A ticket dated in October that waits outside it for a person (6c).
       const outside = await ticket(u, null, null, 'Ben', {
         status: 'needs_review',
@@ -550,6 +556,25 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
         expect(await files.keys()).toContain(t.s3KeyPage);
       }
       expect(await prisma.upload.count({ where: { id: u } })).toBe(1);
+    });
+
+    it('deletes a removed ticket with no date 60 days after it was removed (Q22)', async () => {
+      const u = await upload('undated.pdf');
+      const undated = async (days: number, more: object) => {
+        const t = await ticket(u, null, null, 'Dov', { shiftDate: null, ...more });
+        const at = new Date(Date.now() - days * 24 * 3600_000);
+        await prisma.ticket.update({ where: { id: t.id }, data: { updatedAt: at } });
+        return t;
+      };
+      const removed = { status: 'excluded', excludedReason: 'removed', excludedById: ownerId };
+      const old = await undated(61, removed);
+      const recent = await undated(59, removed);
+      const waiting = await undated(61, { status: 'needs_review' });
+      await purger.check();
+      expect(await prisma.ticket.count({ where: { id: old.id } })).toBe(0);
+      expect(await files.keys()).not.toContain(old.s3KeyPage);
+      expect(await prisma.ticket.count({ where: { id: { in: [recent.id, waiting.id] } } })).toBe(2);
+      await prisma.upload.delete({ where: { id: u } });
     });
 
     it('deletes an upload left with no tickets after a week, with its pages and history', async () => {
