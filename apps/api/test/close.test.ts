@@ -558,7 +558,7 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       expect(await prisma.upload.count({ where: { id: u } })).toBe(1);
     });
 
-    it('deletes a removed ticket with no date 60 days after it was removed (Q22)', async () => {
+    it('deletes a removed ticket that is in no month 60 days after it was removed (Q22)', async () => {
       const u = await upload('undated.pdf');
       const undated = async (days: number, more: object) => {
         const t = await ticket(u, null, null, 'Dov', { shiftDate: null, ...more });
@@ -569,9 +569,11 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       const removed = { status: 'excluded', excludedReason: 'removed', excludedById: ownerId };
       const old = await undated(61, removed);
       const recent = await undated(59, removed);
+      // Misread as a month Tally never had, so no month's end would ever delete it.
+      const odd = await undated(61, { ...removed, shiftDate: new Date(Date.UTC(2025, 2, 5)) });
       const waiting = await undated(61, { status: 'needs_review' });
       await purger.check();
-      expect(await prisma.ticket.count({ where: { id: old.id } })).toBe(0);
+      expect(await prisma.ticket.count({ where: { id: { in: [old.id, odd.id] } } })).toBe(0);
       expect(await files.keys()).not.toContain(old.s3KeyPage);
       expect(await prisma.ticket.count({ where: { id: { in: [recent.id, waiting.id] } } })).toBe(2);
       await prisma.upload.delete({ where: { id: u } });
@@ -610,17 +612,17 @@ describe.skipIf(!databaseUrl || !storageConfigured)('closing a month (T3.3)', ()
       expect(await prisma.upload.count({ where: { id: refused } })).toBe(0);
     });
 
-    it('keeps the notice of a file that was never split just as long (D82)', async () => {
+    it('keeps the notice of a file that was never split until a person settles it (D82)', async () => {
       const lost = await upload('lost.pdf');
       const at = (days: number) =>
         prisma.upload.update({
           where: { id: lost },
           data: { failedPages: [0], createdAt: new Date(Date.now() - days * 24 * 3600_000) },
         });
-      await at(8);
+      await at(46);
       await purger.check();
       expect(await prisma.upload.count({ where: { id: lost } })).toBe(1);
-      await at(46);
+      await prisma.upload.update({ where: { id: lost }, data: { failedPages: [] } });
       await purger.check();
       expect(await prisma.upload.count({ where: { id: lost } })).toBe(0);
     });

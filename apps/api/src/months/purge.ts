@@ -301,22 +301,19 @@ export class Purger {
     }
     await this.deleteStrays();
     // An upload left with no tickets (all removed or read again elsewhere): kept a week, then gone.
-    // One with pages refused (D77) or never opened (D82) keeps its notice longer: it is all that
-    // says to rescan.
+    // One with pages refused (D77) keeps its notice longer: it is all that says to rescan. One with
+    // pages never opened keeps it until a person settles it, as no month closes before that (D82).
     const ago = (days: number) => new Date(Date.now() - days * 24 * 3600_000);
     const empty = await this.prisma.upload.findMany({
       where: {
         s3KeyOriginal: null,
         tickets: { none: {} },
         OR: [
-          {
-            createdAt: { lt: ago(7) },
-            mixedPages: { isEmpty: true },
-            // Null on an upload from before the column (it has no default).
-            OR: [{ failedPages: { isEmpty: true } }, { failedPages: { equals: null } }],
-          },
+          { createdAt: { lt: ago(7) }, mixedPages: { isEmpty: true } },
           { createdAt: { lt: ago(45) } },
         ],
+        // Null on an upload from before the column (it has no default).
+        AND: { OR: [{ failedPages: { isEmpty: true } }, { failedPages: { equals: null } }] },
       },
       select: { id: true },
     });
@@ -340,8 +337,8 @@ export class Purger {
 
   /**
    * A removed ticket dated in a month already closed belongs to no month (6.1.7), and nothing else
-   * would ever delete it. One removed with no date, such as a blank page, goes 60 days later, as a
-   * month does (Q22). One dated in an open month stays until that month closes.
+   * would ever delete it. Any other in no month, such as a blank page or a misread date, goes 60
+   * days after it was removed (Q22): it is in no file, and a removed ticket never comes back.
    */
   private async deleteStrays() {
     const closed = await this.prisma.month.findMany({ where: { status: 'closed' } });
@@ -351,7 +348,7 @@ export class Purger {
       OR: [
         { flags: { some: { code: 'MONTH_CLOSED' } } },
         // Nothing changes a removed ticket, so its last change is the removal.
-        { shiftDate: null, updatedAt: { lt: new Date(Date.now() - 60 * 24 * 3600_000) } },
+        { updatedAt: { lt: new Date(Date.now() - 60 * 24 * 3600_000) } },
         ...closed.map((m) => ({
           shiftDate: {
             gte: new Date(Date.UTC(m.year, m.month - 1, 1)),
