@@ -5,7 +5,7 @@ import { PgBoss } from 'pg-boss';
 import { POOL_SIZE } from './db.ts';
 import { safeError } from './observability.ts';
 
-/** Splits an uploaded file into page images, one ticket per page (step 2). */
+/** Splits an uploaded file into images, one per slip on each page (step 2, D71). */
 export const SPLIT_UPLOAD = 'split-upload';
 /** Reads every ticket of one split upload (steps 3–7). */
 export const READ_UPLOAD = 'read-upload';

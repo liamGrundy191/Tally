@@ -835,3 +835,12 @@ Liam learned that morning hours have paper tickets too (Tally's or the workplace
 - **Not graded first.** A 45-ticket run against the Phase 0 truth file was ready (about $4) and Liam skipped it: he sees the risk as small and will judge it with the agency employee. Gate G0 (D38) was passed with 5.5, not 5.6, and the measured cost per ticket is 5.5's.
 - **Going back:** set `EXTRACTOR_MODEL=claude-opus-5-5` (on the home laptop, in `home\tally.env`, then Update Tally).
 - **A new way to fail:** 5.6 can stop with `schema_enforcement_failed`. Such an answer is thrown away and the ticket counts as a failed reading, even if part of it looks usable.
+
+## D81 · Code cleanup: what was removed (Liam)
+
+A cleanup with no change in behaviour, before the January trial. Two things went that earlier decisions mention:
+
+- **Prompt versions v1 to v3** are no longer in the folder; v4 is the one in use. The rule stands that a prompt is never edited, only replaced by a new version. A stored reading names its version, and git keeps the old texts.
+- **The web app's `/template` page**, which nothing linked to. The ticket PDF is still printed from the app and by `pnpm ticket:pdf`.
+
+Left in place: the code that finishes an upload split before D71 or sent as "another ticket" before D76, until someone has checked that the home laptop holds no such upload.

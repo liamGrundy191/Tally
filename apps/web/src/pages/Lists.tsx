@@ -11,8 +11,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { api, type ApiError, type ListEntry } from '../api.ts';
-import { ConfirmDialog } from '../review/Review.tsx';
-import { ErrorMessage } from './simple.tsx';
+import { ConfirmDialog, ErrorMessage } from './simple.tsx';
 
 const TITLES: Record<ListKind, string> = {
   workplace: 'Workplace list',

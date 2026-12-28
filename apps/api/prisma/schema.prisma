@@ -258,7 +258,6 @@ model ListEntry {
   @@unique([kind, name])
 }
 
-/// One field as one pass read it. Insert-only for the application.
 /// One answer from the reader for one pass, kept whole, so a restarted job reuses it instead of
 /// paying for it again (D43). Insert-only; deleted with its ticket.
 model Reading {

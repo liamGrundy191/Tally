@@ -493,14 +493,6 @@ function inside(p: Point, poly: Point[]): boolean {
 }
 
 /**
- * Pipeline step 2 for a page of printed slips (D71): one image per slip on the page, top to
- * bottom, each cut out with everything outside the slip whited out, so a neighbouring slip can
- * never be read with it. Straightening is left to prepareTicket, as for any scan.
- * - No slip found: not a Tally ticket (D76), the page as it is, for a person to type in.
- * - Ink left outside the slips found (a slip without its markers, another kind of ticket): the
- *   page with the slips found whited out, for a person to type in.
- */
-/**
  * The slips of a page to read, whether a person must check them all, and what a person types in.
  * `check` is true when something was left outside the slips found: slips stacked deep over each
  * other can then be cut wrongly, so none of that page's slips is trusted to be straightened and
@@ -610,22 +602,33 @@ const INK_CHROMA = 40;
 /** A printed marker is this dark against the paper; the faint marks of a page's back are not. */
 const MARKER_DARKNESS = 0.6;
 
-/** The page with the given slips and their margin whited out: what is left to type in (D76). */
-async function remainder(image: Buffer, detect: Grey, slips: Homography[]) {
-  const { data, info } = await sharp(image)
+const average = (xs: number[]) => xs.reduce((a, b) => a + b) / xs.length;
+
+/** The page's own pixels in colour, the right way up. */
+const pixels = (image: Buffer) =>
+  sharp(image)
     .rotate()
     .flatten({ background: '#ffffff' })
     .removeAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
+
+/** The whole pixels a polygon covers, kept inside the page. */
+const bounds = (poly: Point[], page: { width: number; height: number }) => ({
+  left: Math.max(0, Math.floor(Math.min(...poly.map((p) => p.x)))),
+  top: Math.max(0, Math.floor(Math.min(...poly.map((p) => p.y)))),
+  right: Math.min(page.width, Math.ceil(Math.max(...poly.map((p) => p.x)))),
+  bottom: Math.min(page.height, Math.ceil(Math.max(...poly.map((p) => p.y)))),
+});
+
+/** The page with the given slips and their margin whited out: what is left to type in (D76). */
+async function remainder(image: Buffer, detect: Grey, slips: Homography[]) {
+  const { data, info } = await pixels(image);
   const ch = info.channels;
   const scale = info.width / detect.width;
   for (const h of slips) {
     const mask = outline(h, REMAINDER_MARGIN_MM).map((p) => ({ x: p.x * scale, y: p.y * scale }));
-    const top = Math.max(0, Math.floor(Math.min(...mask.map((p) => p.y))));
-    const bottom = Math.min(info.height, Math.ceil(Math.max(...mask.map((p) => p.y))));
-    const left = Math.max(0, Math.floor(Math.min(...mask.map((p) => p.x))));
-    const right = Math.min(info.width, Math.ceil(Math.max(...mask.map((p) => p.x))));
+    const { left, top, right, bottom } = bounds(mask, info);
     for (let y = top; y < bottom; y++)
       for (let x = left; x < right; x++)
         if (inside({ x: x + 0.5, y: y + 0.5 }, mask))
@@ -636,6 +639,59 @@ async function remainder(image: Buffer, detect: Grey, slips: Homography[]) {
     .toBuffer();
 }
 
+/** Each slip (slip millimetres → detect pixels) cut out of the page, all else whited out (D71). */
+async function cutOut(image: Buffer, detect: Grey, slips: Homography[], frameLong: number) {
+  const { data, info } = await pixels(image);
+  const ch = info.channels;
+  const scale = info.width / detect.width;
+  const toSrc = (p: Point) => ({ x: p.x * scale, y: p.y * scale });
+  const encode = (buf: Buffer, width: number, height: number) =>
+    sharp(buf, { raw: { width, height, channels: ch } })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+  // Where every slip's markers are (or would be), so an overlapping neighbour's marker is never
+  // cut out with a slip and taken for one of its own.
+  const half = ((MARKER_MM.size + 3) / 2) * (frameLong / FRAME_MM.width) * scale;
+  const markerBoxes = slips.map((h) =>
+    MARKERS_MM.map((m) => toSrc(apply(h, m))).map((c) => [
+      { x: c.x - half, y: c.y - half },
+      { x: c.x + half, y: c.y - half },
+      { x: c.x + half, y: c.y + half },
+      { x: c.x - half, y: c.y + half },
+    ]),
+  );
+  const out: Buffer[] = [];
+  for (const [n, h] of slips.entries()) {
+    const poly = outline(h, SLIP_MARGIN_MM).map(toSrc);
+    const others = markerBoxes.filter((_, m) => m !== n).flat();
+    const { left, top, right, bottom } = bounds(poly, info);
+    const w = right - left;
+    const hgt = bottom - top;
+    const crop = Buffer.alloc(w * hgt * ch, 255);
+    for (let y = 0; y < hgt; y++)
+      for (let x = 0; x < w; x++) {
+        const at = { x: left + x + 0.5, y: top + y + 0.5 };
+        if (!inside(at, poly) || others.some((box) => inside(at, box))) continue;
+        data.copy(
+          crop,
+          (y * w + x) * ch,
+          ((top + y) * info.width + left + x) * ch,
+          ((top + y) * info.width + left + x + 1) * ch,
+        );
+      }
+    out.push(await encode(crop, w, hgt));
+  }
+  return out;
+}
+
+/**
+ * Pipeline step 2 for a page of printed slips (D71): one image per slip on the page, top to
+ * bottom, each cut out with everything outside the slip whited out, so a neighbouring slip can
+ * never be read with it. Straightening is left to prepareTicket, as for any scan.
+ * - No slip found: not a Tally ticket (D76), the page as it is, for a person to type in.
+ * - Ink left outside the slips found (a slip without its markers, another kind of ticket): the
+ *   page with the slips found whited out, for a person to type in.
+ */
 export async function splitSlips(image: Buffer): Promise<SplitPage> {
   const detect = await toGrey(image, DETECT_PX, true);
   clearEdgeLines(detect);
@@ -668,10 +724,7 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
   }
   const quads = found.length;
   while (found.length < MAX_SLIPS_PER_PAGE) {
-    const frameLong = longSides.length
-      ? longSides.reduce((a, b) => a + b) / longSides.length
-      : null;
-    const q = searchTriple(pool, detect, frameLong);
+    const q = searchTriple(pool, detect, longSides.length ? average(longSides) : null);
     if (!q) break;
     take(q);
   }
@@ -704,64 +757,12 @@ export async function splitSlips(image: Buffer): Promise<SplitPage> {
       return { images: [image], check: false, other: null, inkMm2, mixed: false };
   }
 
-  const { data, info } = await sharp(image)
-    .rotate()
-    .flatten({ background: '#ffffff' })
-    .removeAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-  const ch = info.channels;
-  const scale = info.width / detect.width;
-  const toSrc = (p: Point) => ({ x: p.x * scale, y: p.y * scale });
   const centreY = (h: Homography) => apply(h, { x: SLIP_MM.width / 2, y: SLIP_MM.height / 2 }).y;
   const slips = [...found].sort((a, b) => centreY(a) - centreY(b));
-
-  const encode = (buf: Buffer, width: number, height: number) =>
-    sharp(buf, { raw: { width, height, channels: ch } })
-      .jpeg({ quality: 90 })
-      .toBuffer();
-  const pxPerMm = longSides.reduce((a, b) => a + b) / longSides.length / FRAME_MM.width;
-  const bounds = (poly: Point[]) => ({
-    left: Math.max(0, Math.floor(Math.min(...poly.map((p) => p.x)))),
-    top: Math.max(0, Math.floor(Math.min(...poly.map((p) => p.y)))),
-    right: Math.min(info.width, Math.ceil(Math.max(...poly.map((p) => p.x)))),
-    bottom: Math.min(info.height, Math.ceil(Math.max(...poly.map((p) => p.y)))),
-  });
-  // Where every slip's markers are (or would be), so an overlapping neighbour's marker is never
-  // cut out with a slip and taken for one of its own.
-  const half = ((MARKER_MM.size + 3) / 2) * pxPerMm * scale;
-  const markerBoxes = slips.map((h) =>
-    MARKERS_MM.map((m) => toSrc(apply(h, m))).map((c) => [
-      { x: c.x - half, y: c.y - half },
-      { x: c.x + half, y: c.y - half },
-      { x: c.x + half, y: c.y + half },
-      { x: c.x - half, y: c.y + half },
-    ]),
-  );
-  const out: Buffer[] = [];
-  for (const [n, h] of slips.entries()) {
-    const poly = outline(h, SLIP_MARGIN_MM).map(toSrc);
-    const others = markerBoxes.filter((_, m) => m !== n).flat();
-    const { left, top, right, bottom } = bounds(poly);
-    const w = right - left;
-    const hgt = bottom - top;
-    const crop = Buffer.alloc(w * hgt * ch, 255);
-    for (let y = 0; y < hgt; y++)
-      for (let x = 0; x < w; x++) {
-        const at = { x: left + x + 0.5, y: top + y + 0.5 };
-        if (!inside(at, poly) || others.some((box) => inside(at, box))) continue;
-        data.copy(
-          crop,
-          (y * w + x) * ch,
-          ((top + y) * info.width + left + x) * ch,
-          ((top + y) * info.width + left + x + 1) * ch,
-        );
-      }
-    out.push(await encode(crop, w, hgt));
-  }
+  const frameLong = average(longSides);
+  const out = await cutOut(image, detect, slips, frameLong);
 
   // What is left once the slips found are whited out: ink there is something not yet read.
-  const frameLong = longSides.reduce((a, b) => a + b) / longSides.length;
   const inkMm2 = inkOutside(ink, slips, frameLong);
   if (inkMm2 > MIN_REMAINDER_INK_MM2) {
     const other = await remainder(image, detect, slips);

@@ -320,27 +320,10 @@ export class TicketsService {
         };
         lines.push(await this.prepare(tx, values, body.workerName, s.accept, true));
       }
-      await lockScan(tx, scan);
-      const where = { uploadId: scan.uploadId, pageIndex: scan.pageIndex };
-      const before = await tx.ticket.findMany({ where, select: { monthId: true } });
-      const locks = new Set(
-        [...before.map((t) => t.monthId), ...lines.map((l) => l.target?.id ?? null)].filter(
-          (m) => m !== null,
-        ),
-      );
-      // Always in the same order, so two saves cannot wait for each other.
-      for (const m of [...locks].sort()) await lockMonth(tx, m);
-      const shifts = await tx.ticket.findMany({
-        where,
-        include: { month: true, flags: { where: { resolvedAt: null } } },
-        orderBy: { shiftIndex: 'asc' },
-      });
-      // Gone, or a shift that joined a month not locked here: it changed before the locks.
-      if (shifts.length === 0 || shifts.some((t) => t.monthId !== null && !locks.has(t.monthId))) {
-        throw new ConflictException(STALE);
-      }
-      const open = shifts.filter(
-        (t) => t.status !== 'excluded' && (t.month === null || t.month.status === 'open'),
+      const { where, shifts, open } = await this.lockedScan(
+        tx,
+        scan,
+        lines.map((l) => l.target?.id ?? null),
       );
       const named = [
         ...body.shifts.flatMap((s) => (s.id ? [{ id: s.id, version: s.version! }] : [])),
@@ -522,6 +505,87 @@ export class TicketsService {
       (monthId !== null && t.workplaceGroupId === null) ||
       changed.some((k) => k === 'firstName' || k === 'workplace' || k === 'date');
 
+    await this.settleFlags(tx, userId, t, { flags, accepted, changed, mayAsk, monthChanged });
+    // The ticket leaves no row behind in its old month: Close there asks for new files (D66).
+    if (monthChanged && t.monthId) {
+      await tx.month.update({ where: { id: t.monthId }, data: { lastActivityAt: new Date() } });
+    }
+
+    const stillOpen =
+      (t.flags.some((f) => f.code === 'VOIDED_TICKET') && !accepted.has('VOIDED_TICKET')) ||
+      flags.some((f) => !accepted.has(f.code));
+    const questionsOpen = !mayAsk && t.flags.some((f) => QUESTIONS.includes(f.code));
+    // A save that may raise new questions waits for the organiser; it then turns verified.
+    const status = stillOpen || questionsOpen || mayAsk ? 'needs_review' : 'verified';
+    const typedIn =
+      typed || (await tx.flag.count({ where: { ticketId: id, code: 'EXTRACTION_ERROR' } })) > 0;
+    await this.write(tx, id, version, {
+      monthId,
+      firstName: fields.firstName,
+      workerName,
+      workplaceRaw: fields.workplace,
+      shiftDate: fields.shiftDate ? new Date(fields.shiftDate) : null,
+      startMinutes: fields.startMinutes,
+      endMinutes: fields.endMinutes,
+      totalMinutes: fields.totalMinutes,
+      totalFromMath: t.totalFromMath && !changed.includes('totalWorked'),
+      boxId,
+      boxSaved: true,
+      ...((monthChanged || changed.includes('workplace')) && { workplaceGroupId: null }),
+      status,
+      verifiedHow: stillOpen
+        ? null
+        : typedIn
+          ? 'manual'
+          : changed.length > 0 || nameChanged
+            ? 'corrected'
+            : 'confirmed',
+    });
+
+    if (workerName) await this.rememberName(tx, workerName, fields.firstName);
+
+    const auditMonth = monthId ?? t.monthId;
+    const pick = (v: Record<FieldKey, string | number | null>, name: string | null) => ({
+      ...Object.fromEntries(changed.map((k) => [k, v[k]])),
+      ...(nameChanged && { workerName: name }),
+    });
+    const keys = [...changed, ...(nameChanged ? ['workerName'] : [])];
+    await audit(tx, {
+      userId,
+      action: 'save-ticket',
+      entity: 'Ticket',
+      entityId: id,
+      ...(auditMonth && { monthId: auditMonth }),
+      // Without a month the entry would outlive the values' purge (6.4): it names the boxes only.
+      before: auditMonth
+        ? { status: t.status, ...pick(before, t.workerName) }
+        : { status: t.status },
+      after: {
+        status,
+        ...(auditMonth ? pick(after, workerName) : { changed: keys }),
+        accepted: [...accepted],
+      },
+    });
+    return [...new Set([monthId, t.monthId])].filter((m) => m !== null);
+  }
+
+  /**
+   * A save answers every doubt about the reading (corrected or confirmed), and starts the rule
+   * checks again: `flags` are what they say now, those in `accepted` kept as answered.
+   */
+  private async settleFlags(
+    tx: Tx,
+    userId: string,
+    t: Awaited<ReturnType<typeof this.locked>>,
+    save: {
+      flags: Flag[];
+      accepted: ReadonlySet<string>;
+      changed: FieldKey[];
+      mayAsk: boolean;
+      monthChanged: boolean;
+    },
+  ) {
+    const { flags, accepted, changed, mayAsk, monthChanged } = save;
     const at = { resolvedAt: new Date(), resolvedById: userId };
     const close = (ids: string[], resolution: string) =>
       ids.length > 0
@@ -556,19 +620,15 @@ export class TicketsService {
         where: {
           resolvedAt: null,
           code: { in: QUESTIONS },
-          OR: [{ ticketId: id }, { relatedTicketId: id }],
+          OR: [{ ticketId: t.id }, { relatedTicketId: t.id }],
         },
       });
     }
     // Answers about the old month name its places and tickets: they would outlive its purge (6.4).
     if (monthChanged) {
-      // The ticket leaves no row behind in its old month: Close there asks for new files (D66).
-      if (t.monthId) {
-        await tx.month.update({ where: { id: t.monthId }, data: { lastActivityAt: new Date() } });
-      }
       await tx.flag.deleteMany({
         where: {
-          ticketId: id,
+          ticketId: t.id,
           resolvedAt: { not: null },
           code: { in: QUESTIONS },
         },
@@ -576,87 +636,31 @@ export class TicketsService {
     }
     await tx.flag.createMany({
       data: flags.map((f) => ({
-        ticketId: id,
+        ticketId: t.id,
         code: f.code,
         field: f.field ?? null,
         detail: (f.detail ?? {}) as Prisma.InputJsonValue,
         ...(accepted.has(f.code) && { ...at, resolution: 'accepted' }),
       })),
     });
+  }
 
-    const stillOpen =
-      (voided.length > 0 && !accepted.has('VOIDED_TICKET')) ||
-      flags.some((f) => !accepted.has(f.code));
-    const questionsOpen = !mayAsk && t.flags.some((f) => QUESTIONS.includes(f.code));
-    // A save that may raise new questions waits for the organiser; it then turns verified.
-    const status = stillOpen || questionsOpen || mayAsk ? 'needs_review' : 'verified';
-    const typedIn =
-      typed || (await tx.flag.count({ where: { ticketId: id, code: 'EXTRACTION_ERROR' } })) > 0;
-    await this.write(tx, id, version, {
-      monthId,
-      firstName: fields.firstName,
-      workerName,
-      workplaceRaw: fields.workplace,
-      shiftDate: fields.shiftDate ? new Date(fields.shiftDate) : null,
-      startMinutes: fields.startMinutes,
-      endMinutes: fields.endMinutes,
-      totalMinutes: fields.totalMinutes,
-      totalFromMath: t.totalFromMath && !changed.includes('totalWorked'),
-      boxId,
-      boxSaved: true,
-      ...((monthChanged || changed.includes('workplace')) && { workplaceGroupId: null }),
-      status,
-      verifiedHow: stillOpen
-        ? null
-        : typedIn
-          ? 'manual'
-          : changed.length > 0 || nameChanged
-            ? 'corrected'
-            : 'confirmed',
-    });
-
-    // Every confirmed name joins the names list, with its Hebrew spelling (5.4).
-    if (workerName) {
-      await lockList(tx, 'names');
-      // "Mary Ann" is the list's "Mary-Ann": compared as the reader compares names (5.1).
-      const entry =
-        (await tx.listEntry.findMany({ where: { kind: 'name' } })).find(
-          (e) => normaliseName(e.name) === normaliseName(workerName),
-        ) ?? (await tx.listEntry.create({ data: { kind: 'name', name: workerName } }));
-      const written = fields.firstName;
-      if (written && hasHebrew(written)) {
-        if (!entry.spellings.some((s) => normaliseName(s) === normaliseName(written))) {
-          await tx.listEntry.update({
-            where: { id: entry.id },
-            data: { spellings: { push: written } },
-          });
-        }
+  /** Every confirmed name joins the names list, with its Hebrew spelling (5.4). */
+  private async rememberName(tx: Tx, workerName: string, written: string | null) {
+    await lockList(tx, 'names');
+    // "Mary Ann" is the list's "Mary-Ann": compared as the reader compares names (5.1).
+    const entry =
+      (await tx.listEntry.findMany({ where: { kind: 'name' } })).find(
+        (e) => normaliseName(e.name) === normaliseName(workerName),
+      ) ?? (await tx.listEntry.create({ data: { kind: 'name', name: workerName } }));
+    if (written && hasHebrew(written)) {
+      if (!entry.spellings.some((s) => normaliseName(s) === normaliseName(written))) {
+        await tx.listEntry.update({
+          where: { id: entry.id },
+          data: { spellings: { push: written } },
+        });
       }
     }
-
-    const auditMonth = monthId ?? t.monthId;
-    const pick = (v: Record<FieldKey, string | number | null>, name: string | null) => ({
-      ...Object.fromEntries(changed.map((k) => [k, v[k]])),
-      ...(nameChanged && { workerName: name }),
-    });
-    const keys = [...changed, ...(nameChanged ? ['workerName'] : [])];
-    await audit(tx, {
-      userId,
-      action: 'save-ticket',
-      entity: 'Ticket',
-      entityId: id,
-      ...(auditMonth && { monthId: auditMonth }),
-      // Without a month the entry would outlive the values' purge (6.4): it names the boxes only.
-      before: auditMonth
-        ? { status: t.status, ...pick(before, t.workerName) }
-        : { status: t.status },
-      after: {
-        status,
-        ...(auditMonth ? pick(after, workerName) : { changed: keys }),
-        accepted: [...accepted],
-      },
-    });
-    return [...new Set([monthId, t.monthId])].filter((m) => m !== null);
   }
 
   /** Removes a ticket from the month (6.1): it leaves the Excel and the workplace PDF. */
@@ -678,27 +682,10 @@ export class TicketsService {
     version: number,
   ) {
     const months = await this.prisma.$transaction(async (tx) => {
-      await lockScan(tx, scan);
-      const where = { uploadId: scan.uploadId, pageIndex: scan.pageIndex };
-      const before = await tx.ticket.findMany({ where, select: { monthId: true } });
-      const locks = [...new Set(before.map((t) => t.monthId).filter((m) => m !== null))].sort();
-      for (const m of locks) await lockMonth(tx, m);
-      const shifts = await tx.ticket.findMany({
-        where,
-        include: { month: true, flags: { where: { resolvedAt: null } } },
-      });
+      const { shifts, open } = await this.lockedScan(tx, scan);
       const asked = shifts.find((t) => t.id === scan.id);
-      if (
-        !asked ||
-        asked.version !== version ||
-        shifts.some((t) => t.monthId !== null && !locks.includes(t.monthId))
-      ) {
-        throw new ConflictException(STALE);
-      }
+      if (asked?.version !== version) throw new ConflictException(STALE);
       if (asked.status === 'excluded') throw new ConflictException('This ticket was removed.');
-      const open = shifts.filter(
-        (t) => t.status !== 'excluded' && (t.month === null || t.month.status === 'open'),
-      );
       for (const t of open) await this.excludeOne(tx, userId, t, t.version);
       return [...new Set(open.map((t) => t.monthId).filter((m) => m !== null))];
     }, LONG);
@@ -816,6 +803,36 @@ export class TicketsService {
       throw new ConflictException('This month is being closed or is closed.');
     if (t.version !== version) throw new ConflictException(STALE);
     return t;
+  }
+
+  /**
+   * Every shift of another ticket's scan (D68), under the scan's lock and then its months' (and
+   * `targets`, the months its shifts move to). `open` are the shifts that can still change.
+   */
+  private async lockedScan(
+    tx: Tx,
+    scan: { uploadId: string; pageIndex: number },
+    targets: (string | null)[] = [],
+  ) {
+    await lockScan(tx, scan);
+    const where = { uploadId: scan.uploadId, pageIndex: scan.pageIndex };
+    const before = await tx.ticket.findMany({ where, select: { monthId: true } });
+    const locks = new Set([...before.map((t) => t.monthId), ...targets].filter((m) => m !== null));
+    // Always in the same order, so two saves cannot wait for each other.
+    for (const m of [...locks].sort()) await lockMonth(tx, m);
+    const shifts = await tx.ticket.findMany({
+      where,
+      include: { month: true, flags: { where: { resolvedAt: null } } },
+      orderBy: { shiftIndex: 'asc' },
+    });
+    // Gone, or a shift that joined a month not locked here: it changed before the locks.
+    if (shifts.length === 0 || shifts.some((t) => t.monthId !== null && !locks.has(t.monthId))) {
+      throw new ConflictException(STALE);
+    }
+    const open = shifts.filter(
+      (t) => t.status !== 'excluded' && (t.month === null || t.month.status === 'open'),
+    );
+    return { where, shifts, open };
   }
 
   /** Writes only if nobody changed the ticket since it was read; otherwise nothing is kept. */

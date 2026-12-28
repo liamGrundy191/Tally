@@ -3,7 +3,7 @@
 // languages ("Golan Farm = חוות גולן"), or two columns copied from Excel. Shared so the API and
 // the web app read a list the same way.
 import { z } from 'zod';
-import { normaliseName } from '../rules/names.ts';
+import { hasHebrew, normaliseName } from '../rules/names.ts';
 import { stripInvisible } from '../rules/text.ts';
 
 export const LIST_KINDS = ['workplace', 'name'] as const;
@@ -21,16 +21,14 @@ export interface ListLine {
   spellings: string[];
 }
 
-const HEBREW = /[\u0590-\u05FF]/;
-
 /** A line starting with # is a comment, in the pasted lists and in names.txt / workplaces.txt. */
 export const isListComment = (line: string) => stripInvisible(line).trim().startsWith('#');
 
 /**
  * A workplace is named by its Hebrew spelling (D36), a worker by the English one, as in the Excel
  * (5.2); the other spellings only help reading. A name on several lines is one entry.
+ * 'box': a ticket box's list (D79), as "Avi Cohen = place = place": the English name first.
  */
-/** 'box': a ticket box's list (D79), as "Avi Cohen = place = place": the English name first. */
 export function parseList(
   kind: ListKind | 'box',
   text: string,
@@ -55,7 +53,7 @@ export function parseList(
     const name =
       kind === 'box'
         ? spellings[0]
-        : (spellings.find((s) => HEBREW.test(s) === (kind === 'workplace')) ?? spellings[0]);
+        : (spellings.find((s) => hasHebrew(s) === (kind === 'workplace')) ?? spellings[0]);
     if (!name) continue;
     const others = entries.get(name) ?? new Set<string>();
     for (const s of spellings) if (s !== name) others.add(s);

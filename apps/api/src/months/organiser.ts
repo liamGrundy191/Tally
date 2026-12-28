@@ -12,6 +12,7 @@ import {
   type DuplicateCandidate,
   findPossibleDuplicates,
   findSimilarWorkplaces,
+  hasHebrew,
   normaliseName,
 } from '@tally/shared';
 import { audit } from '../audit.ts';
@@ -28,7 +29,6 @@ const WORKPLACE_DOUBTS = [
   'MATCH_AMBIGUOUS',
 ];
 const pairKey = (a: string, b: string) => [a, b].sort();
-const HEBREW = /[\u0590-\u05FF]/;
 /**
  * A big month's organising takes longer than Prisma's default 5 seconds; whatever waits for a
  * month's lock must wait as long.
@@ -45,9 +45,6 @@ export const lockMonth = (tx: Tx, monthId: string) =>
 /** One change at a time to the names list or the workplace list (5.4): none is lost. */
 export const lockList = (tx: Tx, list: 'names' | 'workplaces' | 'boxes') =>
   tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${list}))`;
-
-/** A worker's row: names compared as rows are (5.2), in the hours and on the names sheet. */
-export const rowKey = (name: string) => name.toLowerCase().replace(/\s+/g, ' ').trim();
 
 /**
  * A workplace typed as a list spelling ("Beit Hadar") is stored under its list name, as a read
@@ -113,8 +110,7 @@ export function mergeOnList(keep: string, other: string, entries: Entry[]) {
   else if (otherEntry) plan = { add: { id: otherEntry.id, spelling: keep } };
   else if (listed(keep) || listed(other)) plan = {};
   else {
-    const [name, spelling] =
-      HEBREW.test(keep) || !HEBREW.test(other) ? [keep, other] : [other, keep];
+    const [name, spelling] = hasHebrew(keep) || !hasHebrew(other) ? [keep, other] : [other, keep];
     plan = { create: { name, spellings: [spelling] } };
   }
   const after = entries.map((e) =>

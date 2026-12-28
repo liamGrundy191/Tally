@@ -29,8 +29,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { type DragEvent, useEffect, useReducer, useRef, useState } from 'react';
 import { Link, useBlocker } from 'react-router';
 import { api, ApiError } from '../api.ts';
-import { UploadsProgress, WhatWaits, plural } from './Months.tsx';
-import { Page } from './simple.tsx';
+import { WhatWaits } from './Months.tsx';
+import { Page, plural } from './simple.tsx';
+import { UploadsProgress } from './UploadsProgress.tsx';
 
 /** Estimated price per ticket, in cents: batch about 10 since prompt caching (Liam, T5.2; D65). */
 const CENTS_PER_TICKET = { batch: 10, now: 30 };

@@ -4,7 +4,6 @@ import {
   Get,
   Header,
   HttpCode,
-  NotFoundException,
   Param,
   Post,
   Query,
@@ -12,18 +11,15 @@ import {
 } from '@nestjs/common';
 import { Readable } from 'node:stream';
 import { closeMonthSchema } from '@tally/shared';
-import { z } from 'zod';
 import { Access, CurrentUser } from '../auth/access.ts';
 import type { SessionUser } from '../auth/http.ts';
+import { idOr404 } from '../validate.ts';
 import { ExcelExporter } from './excel.ts';
 import { WorkplacePdfExporter } from './pdfs.ts';
 import { MonthsService } from './months.service.ts';
 import { Purger } from './purge.ts';
 
-const monthId = (id: string) => {
-  if (!z.uuid().safeParse(id).success) throw new NotFoundException('There is no such month.');
-  return id;
-};
+const monthId = (id: string) => idOr404(id, 'There is no such month.');
 
 @Controller('months')
 @Access('reviewer')
@@ -68,9 +64,7 @@ export class MonthsController {
     @Query('workplace') workplace?: string,
   ) {
     if (workplace !== undefined) {
-      if (!z.uuid().safeParse(workplace).success) {
-        throw new NotFoundException('This workplace has no ready tickets in this month.');
-      }
+      idOr404(workplace, 'This workplace has no ready tickets in this month.');
       const file = await this.pdfs.one(monthId(id), workplace);
       // A Hebrew name needs filename* (RFC 5987); the plain one is for browsers without it.
       const encoded = encodeURIComponent(file.filename).replace(

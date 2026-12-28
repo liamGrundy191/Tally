@@ -21,8 +21,7 @@ import { emailSchema, type Role } from '@tally/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useEffect, useState } from 'react';
 import { api, type Account, type ApiError, useMe } from '../api.ts';
-import { ConfirmDialog } from '../review/Review.tsx';
-import { Page, dateInIsrael } from './simple.tsx';
+import { ConfirmDialog, Page, dateInIsrael } from './simple.tsx';
 
 type Change = { user: Account; body: { role?: Role; disabled?: boolean } };
 

@@ -4,19 +4,15 @@
 // flagged box was visited. With nothing flagged, Enter saves.
 import {
   Alert,
-  Autocomplete,
   Box,
   Button,
   Checkbox,
   FormControlLabel,
-  Menu,
-  MenuItem,
   Stack,
   TextField,
   Typography,
 } from '@mui/material';
 import {
-  ACCEPTABLE_FLAGS,
   FIELD_KEYS,
   type FieldKey,
   type FlagCode,
@@ -29,6 +25,7 @@ import { Controller, useForm } from 'react-hook-form';
 import type { Ticket, TicketBox, TicketDetail, TicketFlag } from '../api.ts';
 import { BoxChoice, boxPick } from './BoxChoice.tsx';
 import { dayOf, reason } from './flags.tsx';
+import { MoreMenu, NAME_LABEL, NameBox, isAcceptable } from './formParts.tsx';
 
 export type Control = FieldKey | 'workerName';
 const CONTROLS: Control[] = [...FIELD_KEYS, 'workerName'];
@@ -39,7 +36,7 @@ export const LABELS: Record<Control, string> = {
   startTime: 'Start',
   endTime: 'End',
   totalWorked: 'Total',
-  workerName: 'Name in English (for the Excel)',
+  workerName: NAME_LABEL,
 };
 export type FormValues = Record<Control, string> & { accept: Record<string, boolean> };
 export type SaveBody = {
@@ -65,8 +62,7 @@ export const openFlags = (t: TicketDetail) => t.flags.filter((f) => f.resolvedAt
 /** The box a flag is shown at; null for the whole ticket. */
 export const controlOf = (f: Pick<TicketFlag, 'code' | 'field'>): Control | null =>
   f.code === 'NAME_NOT_CONFIRMED' ? 'workerName' : f.field;
-const acceptable = (fs: TicketFlag[]) =>
-  fs.filter((f) => (ACCEPTABLE_FLAGS as readonly string[]).includes(f.code));
+const acceptable = (fs: TicketFlag[]) => fs.filter(isAcceptable);
 
 const clock = (m: number | null) => (m === null ? '' : formatMinutes(m).padStart(5, '0'));
 /** The stored values as they would be typed. */
@@ -129,14 +125,8 @@ export function TicketForm(props: {
   const visited = useRef(new Set<string>());
   // Two clicks in one frame would send the save twice: the page's "busy" comes a render later.
   const saving = useRef(false);
-  // Design pass (T5.1): the rarer actions wait under "More".
-  const [more, setMore] = useState<HTMLElement | null>(null);
   /** The person's own click on a box; undefined until they click one (D66, D79). */
   const [boxChoice, setBoxChoice] = useState<string | null | undefined>(undefined);
-  const pick = (action: () => void) => () => {
-    setMore(null);
-    action();
-  };
 
   const open = openFlags(ticket);
   const manual = ticket.status === 'needs_manual_entry';
@@ -368,28 +358,14 @@ export function TicketForm(props: {
           name="workerName"
           control={form.control}
           render={({ field }) => (
-            <Autocomplete
+            <NameBox
               id="f-workerName"
-              freeSolo
-              options={props.names}
-              groupBy={(o) => o.group}
-              getOptionLabel={(o) => (typeof o === 'string' ? o : o.name)}
-              // The typed text is the value, so Enter with nothing picked keeps what was typed.
-              inputValue={field.value}
-              onInputChange={(_, v) => field.onChange(v)}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  label={LABELS.workerName}
-                  helperText={helper('workerName')}
-                  sx={warn('workerName')}
-                  onFocus={() => props.onFocusField('firstName')}
-                  slotProps={{
-                    ...params.slotProps,
-                    htmlInput: { ...params.slotProps.htmlInput, dir: 'auto' },
-                  }}
-                />
-              )}
+              names={props.names}
+              value={field.value}
+              onChange={field.onChange}
+              onFocus={() => props.onFocusField('firstName')}
+              helperText={helper('workerName')}
+              sx={warn('workerName')}
             />
           )}
         />
@@ -404,20 +380,12 @@ export function TicketForm(props: {
           <Button ref={confirmRef} type="submit" variant="contained" disabled={props.busy}>
             Correct, next
           </Button>
-          <Button
-            onClick={(e) => setMore(e.currentTarget)}
+          <MoreMenu
             disabled={props.busy}
-            aria-haspopup="menu"
-          >
-            More
-          </Button>
-          <Menu anchorEl={more} open={more !== null} onClose={() => setMore(null)}>
-            <MenuItem onClick={pick(props.onSkip)}>Skip for now</MenuItem>
-            <MenuItem onClick={pick(props.onReprocess)}>Read the scan again (costs money)</MenuItem>
-            <MenuItem onClick={pick(props.onRemove)} sx={{ color: 'error.main' }}>
-              Remove ticket
-            </MenuItem>
-          </Menu>
+            onSkip={props.onSkip}
+            onReprocess={props.onReprocess}
+            onRemove={props.onRemove}
+          />
         </Stack>
       </Stack>
     </form>

@@ -21,19 +21,16 @@ type Tx = Prisma.TransactionClient;
 const BATCH = 1000;
 
 /**
- * When the month last changed: its tickets and places (both files), and its removals and box
- * changes (the Excel only). The month's own time stands for what leaves no row behind.
+ * When the month last changed: its tickets and places, and the month's own time, which stands for
+ * what leaves no row behind (a ticket that left the month is in the old files too).
  */
 async function lastChange(tx: Prisma.TransactionClient, monthId: string, monthActivity: Date) {
   const [t, g] = await Promise.all([
     tx.ticket.aggregate({ where: { monthId }, _max: { updatedAt: true } }),
     tx.workplaceGroup.aggregate({ where: { monthId }, _max: { updatedAt: true } }),
   ]);
-  const max = (...ds: (Date | null | undefined)[]) =>
-    new Date(Math.max(0, ...ds.map((d) => d?.getTime() ?? 0)));
-  const tickets = max(t._max.updatedAt, g._max.updatedAt);
-  // A ticket that left the month (the month's own time) is in the old PDFs too.
-  return { pdfs: max(tickets, monthActivity), any: max(tickets, monthActivity) };
+  const times = [t._max.updatedAt, g._max.updatedAt, monthActivity];
+  return new Date(Math.max(...times.map((d) => d?.getTime() ?? 0)));
 }
 
 @Injectable()
@@ -131,7 +128,7 @@ export class Purger {
       }
       // Closing deletes everything: a change after the last download would reach no file (D66).
       const changed = await lastChange(tx, monthId, month.lastActivityAt);
-      if (changed.pdfs > pdfs || changed.any > excel) {
+      if (changed > pdfs || changed > excel) {
         throw new ConflictException(
           'You changed something after your last download. Download the files again first.',
         );

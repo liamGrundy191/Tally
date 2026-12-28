@@ -48,7 +48,7 @@ export const listsOf = (input: ExtractionInput): KnownLists => ({
 
 export interface ExtractionSuccess {
   result: ExtractionResult;
-  /** The model that actually answered, for the FieldExtraction record. */
+  /** The model that actually answered, kept with the answer (Reading). */
   model: string;
   promptVersion: string;
   usage: Usage;
@@ -58,7 +58,7 @@ export interface ExtractionSuccess {
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
-  /** The shared start read from the cache (5% of the input price on Opus 5.5). */
+  /** The shared start read from the cache (5% of the input price on Opus 5.5 and 5.6). */
   cacheReadTokens?: number;
   /** The shared start written to the cache (twice the input price for an hour). */
   cacheWriteTokens?: number;

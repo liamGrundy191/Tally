@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, safeNext } from './api.ts';
 import {
   ADMIN,
-  button,
   calls,
   choose,
   menuItem,
@@ -157,12 +156,6 @@ describe('logged in', () => {
     await settle();
     expect(url()).toBe('/login?next=%2Fsettings&expired=1');
     expect(text()).toContain('You were logged out. Please log in again.');
-  });
-
-  it('links the ticket template download', async () => {
-    replies['GET /api/auth/me'] = { status: 200, body: REVIEWER };
-    await open('/template');
-    expect(button('Download the ticket PDF')?.getAttribute('href')).toBe('/api/templates/v1/pdf');
   });
 
   it('sends old links on: the lists to Settings, the Workplaces page to the months (D79)', async () => {

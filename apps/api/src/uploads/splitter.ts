@@ -1,7 +1,7 @@
 // Pipeline step 2 (section 4), run by the worker: each slip on each page of an upload becomes an
-// image and a ticket waiting to be read (D71: a page can hold several slips); then the file as uploaded is deleted, since one upload can hold
-// tickets of two months and each page is deleted with its own month. Then the upload is queued
-// to be read.
+// image and a ticket waiting to be read (D71: a page can hold several slips); then the file as
+// uploaded is deleted, since one upload can hold tickets of two months and each page is deleted
+// with its own month. Then the upload is queued to be read.
 import { Injectable, Logger } from '@nestjs/common';
 import { MAX_UPLOAD_BYTES } from '@tally/shared';
 import { CHECK_SUFFIX, imageToJpeg, pdfPageToJpeg, splitSlips } from '@tally/shared/imaging';

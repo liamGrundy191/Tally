@@ -1,6 +1,7 @@
 import fontkit from '@pdf-lib/fontkit';
 import { readFileSync } from 'node:fs';
 import { PDFDocument, type PDFFont, type PDFPage, StandardFonts, rgb, type RGB } from 'pdf-lib';
+import { hasHebrew } from '../rules/names.ts';
 import {
   CELL_MM,
   EXAMPLE_STRIP_MM,
@@ -41,7 +42,6 @@ const BOX = hex(0xb8d4f0); // pale blue, so box lines do not merge with ink
 const SEPARATOR = hex(0x6f93c0);
 const SECONDARY = hex(0x555555);
 const CUT_LINE = hex(0xaaaaaa);
-const isHebrew = (s: string) => /[֐-׿]/.test(s);
 
 export async function renderTicketPdf(): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -89,7 +89,7 @@ function drawSlip(page: PDFPage, fonts: Fonts, slipTopMm: number) {
   // y is the text baseline. Hebrew strings are passed in logical order; pdf-lib's font layout
   // puts them right-to-left.
   const text = (s: string, size: number, x: number, y: number, align: Align, color = BLACK) => {
-    const font = isHebrew(s) ? fonts.hebrew : fonts.latin;
+    const font = hasHebrew(s) ? fonts.hebrew : fonts.latin;
     const w = font.widthOfTextAtSize(s, size) / MM;
     const left = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
     page.drawText(s, { ...point(left, y), size, font, color });

@@ -4,7 +4,6 @@ import {
   Get,
   Header,
   HttpCode,
-  NotFoundException,
   Param,
   Post,
   Put,
@@ -17,16 +16,12 @@ import {
   saveTicketSchema,
   ticketVersionSchema,
 } from '@tally/shared';
-import { z } from 'zod';
 import { Access, CurrentUser } from '../auth/access.ts';
 import type { SessionUser } from '../auth/http.ts';
-import { validate } from '../validate.ts';
+import { idOr404, validate } from '../validate.ts';
 import { TicketsService } from './tickets.service.ts';
 
-const ticketId = (id: string) => {
-  if (!z.uuid().safeParse(id).success) throw new NotFoundException('There is no such ticket.');
-  return id;
-};
+const ticketId = (id: string) => idOr404(id, 'There is no such ticket.');
 
 @Controller('tickets')
 @Access('reviewer')
@@ -96,7 +91,6 @@ export class ProgressController {
   @Post(':id/rescanned')
   @HttpCode(204)
   async rescanned(@Param('id') id: string) {
-    if (!z.uuid().safeParse(id).success) throw new NotFoundException('There is no such upload.');
-    await this.tickets.rescanned(id);
+    await this.tickets.rescanned(idOr404(id, 'There is no such upload.'));
   }
 }

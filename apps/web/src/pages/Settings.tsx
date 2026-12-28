@@ -5,9 +5,8 @@ import { boxSchema } from '@tally/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { type ApiError, type TicketBox, api } from '../api.ts';
-import { ConfirmDialog } from '../review/Review.tsx';
 import { ListEditor, Lists } from './Lists.tsx';
-import { ErrorMessage, Page } from './simple.tsx';
+import { ConfirmDialog, ErrorMessage, Page } from './simple.tsx';
 
 export function Settings() {
   return (
